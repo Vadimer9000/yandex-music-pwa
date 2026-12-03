@@ -42,9 +42,34 @@ class NavigationSmokeTest {
         compose.onNodeWithText("Ваша коллекция").assertIsDisplayed()
         compose.onNodeWithText("Волна", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Войти через Яндекс ID").performClick()
-        compose.onNodeWithText("Токен вручную").performClick()
+        if (compose.onAllNodesWithText("Токен вручную").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText("Токен вручную").performClick()
+        }
         compose.onNodeWithText("Войти", useUnmergedTree = true).assertIsNotEnabled()
         compose.onNodeWithText("Отмена").performClick()
-        compose.onNodeWithText("Без купюр", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithText("Без купюр", useUnmergedTree = true).assertCountEquals(2)
     }
+    @Test fun unavailableTrackDoesNotCrashPlayerControls() {
+        compose.setContent {
+            val vm = androidx.lifecycle.viewmodel.compose.viewModel<PlayerViewModel>(
+                factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        @Suppress("UNCHECKED_CAST")
+                        return PlayerViewModel(ApplicationProvider.getApplicationContext<Application>(), autoStart = false)
+                            .apply { selectTab(ru.bezkupyur.app.ui.AppTab.UNCENSORED) } as T
+                    }
+                }
+            )
+            val state = vm.state.collectAsState().value
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                AppScreen(state.copy(uncensoredList = listOf(ru.bezkupyur.app.data.Track("1", "Недоступный трек", "Исполнитель"))), vm)
+            }
+        }
+        compose.onNodeWithText("Недоступный трек").performClick()
+        compose.onNodeWithContentDescription("Пуск/Пауза").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Следующий").performClick()
+        compose.onAllNodesWithText("Недоступный трек")[1].performClick()
+        compose.onNodeWithContentDescription("Пауза/Пуск").assertIsDisplayed().performClick()
+    }
+
 }

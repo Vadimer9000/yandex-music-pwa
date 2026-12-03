@@ -141,7 +141,7 @@ class PlayerViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             while (true) {
                 val ctrl = mediaController
-                if (ctrl != null) {
+                if (ctrl != null && ctrl.currentMediaItem?.mediaId == _state.value.currentTrack?.id) {
                     val pos = ctrl.currentPosition.coerceAtLeast(0L)
                     val dur = ctrl.duration.takeIf { it > 0L } ?: (_state.value.currentTrack?.durationMs ?: 0L)
                     _state.update {
@@ -363,7 +363,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun playQueue(queue: List<Track>, index: Int) {
         if (index !in queue.indices) return
-        val decorated = queue.map { decorateTrack(it) }
+        val decorated = queue
         _state.update { it.copy(currentQueue = decorated, currentIndex = index) }
         playAtIndex(index)
     }
@@ -471,7 +471,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private fun playAtIndex(index: Int) {
-        val track = _state.value.currentQueue.getOrNull(index) ?: return
+        val track = _state.value.currentQueue.getOrNull(index)?.let(::decorateTrack) ?: return
         playbackJob?.cancel()
         mediaController?.pause()
         playbackJob = viewModelScope.launch {

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Waves
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,6 +93,27 @@ fun AppScreen(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showFullPlayer by remember { mutableStateOf(false) }
+    var showAccount by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<Track?>(null) }
+
+    if (showAccount) {
+        AlertDialog(
+            onDismissRequest = { showAccount = false },
+            title = { Text(state.account?.displayName ?: "Яндекс ID") },
+            text = { Text("Вы вошли в Яндекс Музыку. Выйти из аккаунта?") },
+            confirmButton = { TextButton(onClick = { showAccount = false; vm.logout() }) { Text("Выйти") } },
+            dismissButton = { TextButton(onClick = { showAccount = false }) { Text("Остаться") } }
+        )
+    }
+    pendingDelete?.let { track ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Удалить загрузку?") },
+            text = { Text(track.title) },
+            confirmButton = { TextButton(onClick = { pendingDelete = null; vm.deleteOffline(track.id) }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Отмена") } }
+        )
+    }
 
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage ?: return@LaunchedEffect
@@ -168,7 +190,7 @@ fun AppScreen(
                     }
 
                     if (state.account != null) {
-                        TextButton(onClick = vm::logout) {
+                        TextButton(onClick = { showAccount = true }) {
                             Icon(Icons.Default.Person, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
@@ -243,7 +265,7 @@ fun AppScreen(
                 AppTab.MY -> MyLibraryTab(state, vm)
                 AppTab.SEARCH -> SearchTab(state, vm)
                 AppTab.UNCENSORED -> UncensoredTab(state, vm)
-                AppTab.OFFLINE -> OfflineTab(state, vm)
+                AppTab.OFFLINE -> OfflineTab(state, vm) { pendingDelete = it }
             }
         }
     }
@@ -413,7 +435,7 @@ private fun UncensoredTab(state: MainUiState, vm: PlayerViewModel) {
 }
 
 @Composable
-private fun OfflineTab(state: MainUiState, vm: PlayerViewModel) {
+private fun OfflineTab(state: MainUiState, vm: PlayerViewModel, onDelete: (Track) -> Unit) {
     if (state.offlineTracks.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Нет сохранённых треков", color = Color.Gray)
@@ -424,7 +446,7 @@ private fun OfflineTab(state: MainUiState, vm: PlayerViewModel) {
         tracks = state.offlineTracks,
         currentTrackId = state.currentTrack?.id,
         onPlay = { idx -> vm.playQueue(state.offlineTracks, idx) },
-        onDelete = { t -> vm.deleteOffline(t.id) }
+        onDelete = onDelete
     )
 }
 
