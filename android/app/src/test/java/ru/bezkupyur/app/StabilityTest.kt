@@ -44,6 +44,7 @@ class StabilityTest {
         Dispatchers.setMain(Dispatchers.Unconfined)
         app = RuntimeEnvironment.getApplication()
         server = MockWebServer().apply { start() }
+        AuthStore(app).clear()
     }
 
     @After fun tearDown() {
