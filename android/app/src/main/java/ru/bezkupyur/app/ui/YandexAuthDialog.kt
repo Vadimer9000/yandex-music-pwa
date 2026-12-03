@@ -2,6 +2,9 @@ package ru.bezkupyur.app.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.Uri
+import android.webkit.WebResourceError
+import android.widget.TextView
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -29,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ru.bezkupyur.app.data.YandexMusicApi
@@ -41,6 +45,14 @@ fun YandexAuthDialog(
 ) {
     var manualMode by remember { mutableStateOf(false) }
     var manualToken by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf(false) }
+    var browserError by remember { mutableStateOf(false) }
+    val submit: (String) -> Unit = { token ->
+        if (!submitted && token.isNotBlank()) {
+            submitted = true
+            onToken(token)
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -65,20 +77,21 @@ fun YandexAuthDialog(
 
                 if (manualMode) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Вставьте OAuth-токен Яндекс Музыки:")
+                        Text(if (browserError) "Браузер недоступен. Можно войти с OAuth-токеном Яндекс Музыки" else "Вставьте OAuth-токен Яндекс Музыки")
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = manualToken,
                             onValueChange = { manualToken = it },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = { Text("y0_AgA...") },
-                            singleLine = true
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
                         )
                         Spacer(Modifier.height(12.dp))
                         Row {
                             Button(
-                                onClick = { onToken(manualToken) },
-                                enabled = manualToken.isNotBlank()
+                                onClick = { submit(manualToken.trim()) },
+                                enabled = manualToken.isNotBlank() && !submitted
                             ) {
                                 Text("Войти")
                             }
@@ -91,7 +104,9 @@ fun YandexAuthDialog(
                 } else {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
+                        onRelease = { view -> if (view is WebView) view.destroy() },
                         factory = { ctx ->
+                            try {
                             CookieManager.getInstance().setAcceptCookie(true)
                             WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
@@ -99,9 +114,9 @@ fun YandexAuthDialog(
                                 webViewClient = object : WebViewClient() {
                                     private fun checkUrl(url: String?): Boolean {
                                         if (url == null) return false
-                                        val match = Regex("""access_token=([^&]+)""").find(url)
-                                        if (match != null) {
-                                            onToken(match.groupValues[1])
+                                        val token = extractOAuthToken(url)
+                                        if (token != null) {
+                                            submit(token)
                                             return true
                                         }
                                         return false
@@ -110,7 +125,15 @@ fun YandexAuthDialog(
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView,
                                         request: WebResourceRequest
-                                    ): Boolean = checkUrl(request.url.toString())
+                                    ): Boolean = checkUrl(request.url.toString()) ||
+                                        request.url.scheme !in listOf("https", "http")
+
+                                    override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                                        if (request?.isForMainFrame == true) {
+                                            browserError = true
+                                            manualMode = true
+                                        }
+                                    }
 
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         checkUrl(url)
@@ -122,6 +145,11 @@ fun YandexAuthDialog(
                                 }
                                 loadUrl(YandexMusicApi.OAUTH_URL)
                             }
+                            } catch (_: Exception) {
+                                browserError = true
+                                manualMode = true
+                                TextView(ctx)
+                            }
                         }
                     )
                 }
@@ -129,3 +157,12 @@ fun YandexAuthDialog(
         }
     }
 }
+
+// OAuth callbacks can be reported by several WebView hooks; submission is guarded above.
+internal fun extractOAuthToken(url: String): String? = runCatching {
+    val uri = Uri.parse(url)
+    val host = uri.host.orEmpty().lowercase()
+    if (uri.scheme != "https" || listOf("yandex.ru", "yandex.com").none { host == it || host.endsWith(".$it") }) return null
+    val fragment = uri.fragment ?: return null
+    Uri.parse("https://callback.invalid/?$fragment").getQueryParameter("access_token")?.takeIf { it.isNotBlank() }
+}.getOrNull()

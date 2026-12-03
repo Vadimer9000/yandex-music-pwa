@@ -15,10 +15,11 @@ class YandexMusicApi(
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
-        .build()
+        .callTimeout(45, TimeUnit.SECONDS)
+        .build(),
+    private val baseUrl: String = "https://api.music.yandex.net"
 ) {
     companion object {
-        private const val BASE = "https://api.music.yandex.net"
         private const val SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
         const val OAUTH_URL =
             "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
@@ -40,7 +41,7 @@ class YandexMusicApi(
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
             if (!resp.isSuccessful) {
-                throw IllegalStateException("API ${resp.code}: ${body.take(160)}")
+                throw IllegalStateException("API ${resp.code}: Сервис временно недоступен")
             }
             JSONObject(body)
         }
@@ -55,14 +56,14 @@ class YandexMusicApi(
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
                 if (!resp.isSuccessful) {
-                    throw IllegalStateException("API ${resp.code}: ${body.take(160)}")
+                    throw IllegalStateException("API ${resp.code}: Сервис временно недоступен")
                 }
                 JSONObject(body)
             }
         }
 
     suspend fun getAccountStatus(token: String): AccountInfo {
-        val json = getJson("$BASE/account/status", token).getJSONObject("result")
+        val json = getJson("$baseUrl/account/status", token).getJSONObject("result")
         val account = json.getJSONObject("account")
         val uid = account.optLong("uid").toString()
         val login = account.optString("login", "")
@@ -76,7 +77,7 @@ class YandexMusicApi(
 
     suspend fun getMyWave(token: String, queue: List<String> = emptyList()): List<Track> {
         val qParam = if (queue.isNotEmpty()) "?queue=${queue.takeLast(5).joinToString(",")}" else ""
-        val result = getJson("$BASE/rotor/station/user:onyourwave/tracks$qParam", token)
+        val result = getJson("$baseUrl/rotor/station/user:onyourwave/tracks$qParam", token)
             .getJSONObject("result")
         val seq = result.optJSONArray("sequence") ?: return emptyList()
         val out = ArrayList<Track>(seq.length())
@@ -88,7 +89,7 @@ class YandexMusicApi(
     }
 
     suspend fun getLikedTrackIds(token: String, uid: String): List<String> {
-        val result = getJson("$BASE/users/$uid/likes/tracks", token).getJSONObject("result")
+        val result = getJson("$baseUrl/users/$uid/likes/tracks", token).getJSONObject("result")
         val lib = result.optJSONObject("library") ?: return emptyList()
         val tracks = lib.optJSONArray("tracks") ?: return emptyList()
         val ids = ArrayList<String>(tracks.length())
@@ -103,7 +104,7 @@ class YandexMusicApi(
         if (ids.isEmpty()) return emptyList()
         val out = ArrayList<Track>(ids.size)
         for (chunk in ids.chunked(100)) {
-            val res = postFormJson("$BASE/tracks", token, mapOf("track-ids" to chunk.joinToString(",")))
+            val res = postFormJson("$baseUrl/tracks", token, mapOf("track-ids" to chunk.joinToString(",")))
             val arr = res.optJSONArray("result") ?: continue
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -114,7 +115,7 @@ class YandexMusicApi(
     }
 
     suspend fun getPlaylists(token: String, uid: String): List<PlaylistItem> {
-        val arr = getJson("$BASE/users/$uid/playlists/list", token).optJSONArray("result") ?: return emptyList()
+        val arr = getJson("$baseUrl/users/$uid/playlists/list", token).optJSONArray("result") ?: return emptyList()
         val out = ArrayList<PlaylistItem>(arr.length())
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -144,7 +145,7 @@ class YandexMusicApi(
         kind: String,
         likedSet: Set<String> = emptySet()
     ): List<Track> {
-        val result = getJson("$BASE/users/$uid/playlists/$kind", token).getJSONObject("result")
+        val result = getJson("$baseUrl/users/$uid/playlists/$kind", token).getJSONObject("result")
         val tracks = result.optJSONArray("tracks") ?: return emptyList()
         val out = ArrayList<Track>(tracks.length())
         for (i in 0 until tracks.length()) {
@@ -157,7 +158,7 @@ class YandexMusicApi(
 
     suspend fun searchTracks(token: String, query: String, likedSet: Set<String> = emptySet()): List<Track> {
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(query, "UTF-8") }
-        val result = getJson("$BASE/search?text=$encoded&type=track&page=0", token).getJSONObject("result")
+        val result = getJson("$baseUrl/search?text=$encoded&type=track&page=0", token).getJSONObject("result")
         val results = result.optJSONObject("tracks")?.optJSONArray("results") ?: return emptyList()
         val out = ArrayList<Track>(results.length())
         for (i in 0 until results.length()) {
@@ -169,12 +170,12 @@ class YandexMusicApi(
 
     suspend fun setLike(token: String, uid: String, trackId: String, like: Boolean): Boolean {
         val action = if (like) "add-multiple" else "remove"
-        postFormJson("$BASE/users/$uid/likes/tracks/$action", token, mapOf("track-ids" to trackId))
+        postFormJson("$baseUrl/users/$uid/likes/tracks/$action", token, mapOf("track-ids" to trackId))
         return true
     }
 
     suspend fun resolveYandexAudioUrl(token: String, trackId: String): String {
-        val infoArr = getJson("$BASE/tracks/$trackId/download-info", token).optJSONArray("result")
+        val infoArr = getJson("$baseUrl/tracks/$trackId/download-info", token).optJSONArray("result")
             ?: throw IllegalStateException("Нет потоков для трека $trackId")
         var bestUrl: String? = null
         var bestBitrate = -1
@@ -183,7 +184,7 @@ class YandexMusicApi(
             val codec = item.optString("codec")
             val bitrate = item.optInt("bitrateInKbps", 0)
             val url = item.optString("downloadInfoUrl")
-            if (url.isNotBlank() && (codec == "mp3" || bestUrl == null) && bitrate >= bestBitrate) {
+            if (url.startsWith("https://") && codec == "mp3" && bitrate >= bestBitrate) {
                 bestBitrate = bitrate
                 bestUrl = url
             }

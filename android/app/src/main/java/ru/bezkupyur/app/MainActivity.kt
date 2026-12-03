@@ -11,7 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import ru.bezkupyur.app.ui.AppScreen
@@ -35,11 +35,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleShareIntent(intent)
+        if (savedInstanceState == null) handleShareIntent(intent)
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                val state by vm.state.collectAsState()
+                val state by vm.state.collectAsStateWithLifecycle()
                 AppScreen(state = state, vm = vm)
             }
         }

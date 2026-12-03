@@ -8,10 +8,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,11 +59,15 @@ data class MainUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val statusMessage: String? = null,
+    val downloadingIds: Set<String> = emptySet(),
     val isLoadingList: Boolean = false
 )
 
-class PlayerViewModel(application: Application) : AndroidViewModel(application) {
-    private val api = YandexMusicApi()
+class PlayerViewModel @JvmOverloads constructor(
+    application: Application,
+    private val api: YandexMusicApi = YandexMusicApi(),
+    private val autoStart: Boolean = true
+) : AndroidViewModel(application) {
     private val authStore = AuthStore(application)
     private val catalog = UncensoredCatalog(application, api.client)
     private val offlineStore = OfflineStore(application, api.client)
@@ -67,20 +78,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private val likedIds = HashSet<String>()
+    private val controllerReady = CompletableDeferred<MediaController>()
+    private var searchJob: Job? = null
+    private var playbackJob: Job? = null
+    private var playlistJob: Job? = null
+    private var waveJob: Job? = null
+    private var authJob: Job? = null
+    private var catalogJob: Job? = null
+    private val likingIds = HashSet<String>()
 
     init {
-        val cachedCount = catalog.loadFromDisk()
-        _state.update {
-            it.copy(
-                uncensoredCount = cachedCount,
-                uncensoredList = catalog.allTracks(),
-                offlineTracks = offlineStore.getDownloadedTracks()
-            )
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                catalog.loadFromDisk()
+                catalog.allTracks() to offlineStore.getDownloadedTracks()
+            }
+            _state.update { it.copy(uncensoredCount = catalog.size, uncensoredList = cached.first, offlineTracks = cached.second) }
+            if (autoStart) refreshCatalog()
         }
-        connectMediaController()
-        refreshCatalog()
-        restoreAccount()
-        startProgressTicker()
+        if (autoStart) {
+            connectMediaController()
+            restoreAccount()
+            startProgressTicker()
+        }
     }
 
     private fun connectMediaController() {
@@ -89,20 +109,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val future = MediaController.Builder(ctx, token).buildAsync()
         controllerFuture = future
         future.addListener({
-            runCatching {
+            cancellableResult {
                 val ctrl = future.get()
                 mediaController = ctrl
+                controllerReady.complete(ctrl)
                 ctrl.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _state.update { it.copy(isPlaying = isPlaying) }
                     }
 
+                    override fun onPlayerError(error: PlaybackException) {
+                        _state.update { it.copy(isLoadingTrack = false, isPlaying = false,
+                            statusMessage = "Не удалось воспроизвести трек. Проверьте соединение или выберите другой") }
+                    }
+
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        _state.update { it.copy(isLoadingTrack = playbackState == Player.STATE_BUFFERING) }
                         if (playbackState == Player.STATE_ENDED) {
                             playNext()
                         }
                     }
                 })
+            }.onFailure {
+                controllerReady.completeExceptionally(it)
+                _state.update { state -> state.copy(statusMessage = "Не удалось подключить плеер") }
             }
         }, ContextCompat.getMainExecutor(ctx))
     }
@@ -129,8 +159,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun restoreAccount() {
         val token = authStore.token ?: return
-        viewModelScope.launch {
-            runCatching {
+        authJob = viewModelScope.launch {
+            cancellableResult {
                 val info = api.getAccountStatus(token)
                 authStore.saveAccount(token, info)
                 _state.update { it.copy(account = info) }
@@ -156,9 +186,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun onTokenReceived(token: String) {
         val clean = token.trim()
         if (clean.isEmpty()) return
-        viewModelScope.launch {
+        if (authJob?.isActive == true) return
+        authJob = viewModelScope.launch {
             _state.update { it.copy(showAuthDialog = false, isLoadingList = true) }
-            runCatching {
+            cancellableResult {
                 val info = api.getAccountStatus(clean)
                 authStore.saveAccount(clean, info)
                 _state.update {
@@ -181,11 +212,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun logout() {
+        authJob?.cancel()
+        waveJob?.cancel()
+        playlistJob?.cancel()
+        searchJob?.cancel()
+        playbackJob?.cancel()
+        mediaController?.pause()
         authStore.clear()
         likedIds.clear()
         _state.update {
             it.copy(
                 account = null,
+                searchResults = emptyList(),
+                isLoadingList = false,
+                isLoadingTrack = false,
+                currentTrack = it.currentTrack?.copy(isLiked = false),
                 waveTracks = emptyList(),
                 likedTracks = emptyList(),
                 playlists = emptyList(),
@@ -197,9 +238,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshCatalog() {
-        viewModelScope.launch {
+        if (catalogJob?.isActive == true) return
+        catalogJob = viewModelScope.launch {
             _state.update { it.copy(isRefreshingCatalog = true) }
-            val count = runCatching { catalog.refreshFromGitHub() }.getOrDefault(catalog.size)
+            val count = cancellableResult { catalog.refreshFromGitHub() }.getOrDefault(catalog.size)
             _state.update { state ->
                 state.copy(
                     isRefreshingCatalog = false,
@@ -216,14 +258,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadWave(append: Boolean = false) {
         val token = authStore.token ?: return
-        viewModelScope.launch {
+        if (waveJob?.isActive == true) return
+        waveJob = viewModelScope.launch {
             _state.update { it.copy(isLoadingList = !append) }
-            runCatching {
+            cancellableResult {
                 val queueIds = if (append) _state.value.waveTracks.map { it.id } else emptyList()
                 val tracks = api.getMyWave(token, queueIds).map { decorateTrack(it) }
                 _state.update { state ->
                     val combined = if (append) (state.waveTracks + tracks).distinctBy { it.id } else tracks
-                    state.copy(waveTracks = combined, isLoadingList = false)
+                    val extendsQueue = append && state.activeTab == AppTab.WAVE &&
+                        state.currentQueue.lastOrNull()?.id == state.waveTracks.lastOrNull()?.id
+                    state.copy(waveTracks = combined, isLoadingList = false,
+                        currentQueue = if (extendsQueue) (state.currentQueue + tracks).distinctBy { it.id } else state.currentQueue)
                 }
             }.onFailure { e ->
                 _state.update { it.copy(isLoadingList = false, statusMessage = "Волна: ${e.message}") }
@@ -232,7 +278,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun loadMyLibrary(token: String, uid: String) {
-        runCatching {
+        cancellableResult {
             val ids = api.getLikedTrackIds(token, uid)
             likedIds.clear()
             likedIds.addAll(ids)
@@ -251,14 +297,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun openPlaylist(playlist: PlaylistItem?) {
+        playlistJob?.cancel()
         if (playlist == null) {
-            _state.update { it.copy(selectedPlaylist = null, playlistTracks = emptyList()) }
+            _state.update { it.copy(selectedPlaylist = null, playlistTracks = emptyList(), isLoadingList = false) }
             return
         }
         val token = authStore.token ?: return
-        viewModelScope.launch {
-            _state.update { it.copy(selectedPlaylist = playlist, isLoadingList = true) }
-            runCatching {
+        playlistJob = viewModelScope.launch {
+            _state.update { it.copy(selectedPlaylist = playlist, playlistTracks = emptyList(), isLoadingList = true) }
+            cancellableResult {
                 val tracks = api.getPlaylistTracks(token, playlist.uid, playlist.kind, likedIds)
                     .map { decorateTrack(it) }
                 _state.update { it.copy(playlistTracks = tracks, isLoadingList = false) }
@@ -269,19 +316,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun search(query: String) {
+        searchJob?.cancel()
         _state.update { it.copy(searchQuery = query) }
         val q = query.trim()
         if (q.isEmpty()) {
-            _state.update { it.copy(searchResults = emptyList()) }
+            _state.update { it.copy(searchResults = emptyList(), isLoadingList = false) }
             return
         }
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             _state.update { it.copy(isLoadingList = true) }
+            delay(300)
             val token = authStore.token
             val directId = extractYandexTrackId(q)
             val localMatches = catalog.searchLocal(q, 50).map { decorateTrack(it) }
             val remoteMatches = if (token != null) {
-                runCatching {
+                cancellableResult {
                     if (directId != null) {
                         api.getTracksByIds(token, listOf(directId), likedIds)
                     } else {
@@ -305,7 +354,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val token = authStore.token
             val trackFromApi = if (token != null) {
-                runCatching { api.getTracksByIds(token, listOf(id), likedIds).firstOrNull() }.getOrNull()
+                cancellableResult { api.getTracksByIds(token, listOf(id), likedIds).firstOrNull() }.getOrNull()
             } else null
             val track = decorateTrack(trackFromApi ?: catalog.get(id) ?: Track(id = id, title = "Трек $id", artists = ""))
             playQueue(listOf(track), 0)
@@ -347,40 +396,48 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun togglePlayPause() {
         val ctrl = mediaController ?: return
-        if (ctrl.isPlaying) ctrl.pause() else ctrl.play()
+        if (_state.value.isLoadingTrack) return
+        if (ctrl.playerError != null) {
+            playAtIndex(_state.value.currentIndex)
+        } else if (ctrl.isPlaying) ctrl.pause() else ctrl.play()
     }
 
     fun seekTo(positionMs: Long) {
-        mediaController?.seekTo(positionMs)
+        mediaController?.seekTo(positionMs.coerceIn(0, _state.value.durationMs.coerceAtLeast(0)))
     }
 
     fun toggleLike(track: Track) {
         val token = authStore.token ?: return
         val uid = authStore.uid ?: return
+        if (!likingIds.add(track.id)) return
         val newLiked = track.id !in likedIds
         viewModelScope.launch {
-            runCatching {
+            cancellableResult {
                 api.setLike(token, uid, track.id, newLiked)
                 if (newLiked) likedIds.add(track.id) else likedIds.remove(track.id)
                 _state.update { state ->
                     state.copy(
                         currentTrack = state.currentTrack?.let { if (it.id == track.id) it.copy(isLiked = newLiked) else it },
                         waveTracks = state.waveTracks.map { decorateTrack(it) },
-                        likedTracks = state.likedTracks.map { decorateTrack(it) },
+                        likedTracks = if (newLiked) (listOf(decorateTrack(track)) + state.likedTracks).distinctBy { it.id }
+                            else state.likedTracks.filterNot { it.id == track.id },
                         playlistTracks = state.playlistTracks.map { decorateTrack(it) },
                         searchResults = state.searchResults.map { decorateTrack(it) }
                     )
                 }
             }.onFailure { e ->
-                _state.update { it.copy(statusMessage = "Лайк: ${e.message}") }
+                _state.update { it.copy(statusMessage = "Не удалось изменить отметку «Мне нравится»") }
             }
+            likingIds.remove(track.id)
         }
     }
 
     fun downloadTrack(track: Track) {
+        if (track.id in _state.value.downloadingIds || offlineStore.isDownloaded(track.id)) return
+        _state.update { it.copy(downloadingIds = it.downloadingIds + track.id) }
         viewModelScope.launch {
             _state.update { it.copy(statusMessage = "Скачивание: ${track.title}...") }
-            runCatching {
+            cancellableResult {
                 val url = resolvePlayableUrl(track)
                     ?: throw IllegalStateException("Нет доступного источника аудио")
                 offlineStore.downloadTrack(track, url)
@@ -392,14 +449,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }.onFailure { e ->
-                _state.update { it.copy(statusMessage = "Ошибка загрузки: ${e.message}") }
+                _state.update { it.copy(statusMessage = "Не удалось сохранить трек. Проверьте сеть и свободное место") }
             }
+            _state.update { it.copy(downloadingIds = it.downloadingIds - track.id) }
         }
     }
 
     fun deleteOffline(trackId: String) {
-        offlineStore.deleteTrack(trackId)
-        _state.update { it.copy(offlineTracks = offlineStore.getDownloadedTracks()) }
+        viewModelScope.launch {
+            cancellableResult { withContext(Dispatchers.IO) { offlineStore.deleteTrack(trackId) } }
+                .onSuccess { _state.update { state -> state.copy(
+                    offlineTracks = offlineStore.getDownloadedTracks(),
+                    currentTrack = state.currentTrack?.let { if (it.id == trackId) it.copy(isDownloaded = false) else it }
+                ) } }
+                .onFailure { _state.update { state -> state.copy(statusMessage = "Не удалось удалить загрузку") } }
+        }
     }
 
     fun clearMessage() {
@@ -408,9 +472,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun playAtIndex(index: Int) {
         val track = _state.value.currentQueue.getOrNull(index) ?: return
-        viewModelScope.launch {
-            _state.update { it.copy(currentTrack = track, isLoadingTrack = true) }
-            runCatching {
+        playbackJob?.cancel()
+        mediaController?.pause()
+        playbackJob = viewModelScope.launch {
+            _state.update { it.copy(currentTrack = track, isLoadingTrack = true, positionMs = 0, durationMs = track.durationMs) }
+            cancellableResult {
                 val uri = resolvePlayableUri(track)
                     ?: throw IllegalStateException("Трек недоступен (войдите в Яндекс ID или выберите трек из базы «Без купюр»)")
                 val metadata = MediaMetadata.Builder()
@@ -426,7 +492,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     .setUri(uri)
                     .setMediaMetadata(metadata)
                     .build()
-                val ctrl = mediaController ?: throw IllegalStateException("Плеер ещё инициализируется")
+                val ctrl = withTimeout(10_000) { controllerReady.await() }
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
                 ctrl.play()
@@ -457,13 +523,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (working != null) return working
         }
         val token = authStore.token ?: return null
-        return runCatching { api.resolveYandexAudioUrl(token, track.id) }.getOrNull()
+        return cancellableResult { api.resolveYandexAudioUrl(token, track.id) }.getOrNull()
     }
 
     private fun decorateTrack(track: Track): Track {
         val unc = catalog.enrich(track)
         return unc.copy(
-            isLiked = track.id in likedIds || unc.isLiked,
+            isLiked = track.id in likedIds,
             isDownloaded = offlineStore.isDownloaded(track.id)
         )
     }
@@ -474,6 +540,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val match = Regex("""https?://music\.yandex\.(?:ru|com|kz|by|uz)/(?:album/\d+/)?track/(\d+)""")
             .find(trimmed)
         return match?.groupValues?.getOrNull(1)
+    }
+
+    private inline fun <T> cancellableResult(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     override fun onCleared() {

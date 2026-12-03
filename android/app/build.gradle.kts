@@ -9,25 +9,20 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         applicationId = "ru.bezkupyur.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 3
+        versionName = "2.1.0"
     }
 
     signingConfigs {
         create("release") {
-            val envKeystoreFile = System.getenv("KEYSTORE_FILE")
-            if (!envKeystoreFile.isNullOrEmpty() && file(envKeystoreFile).exists()) {
-                storeFile = file(envKeystoreFile)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
-                keyAlias = System.getenv("KEY_ALIAS") ?: "bezkupyur"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: "android"
-            } else {
-                initWith(getByName("debug"))
-            }
+            System.getenv("KEYSTORE_FILE")?.let { storeFile = file(it) }
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
 
@@ -66,9 +61,12 @@ android {
         }
     }
 
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     lint {
-        abortOnError = false
-        checkReleaseBuilds = false
+        abortOnError = true
+        // Existing Russian-only UI intentionally has no translations.
+        disable += "MissingTranslation"
     }
 }
 
@@ -92,4 +90,15 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
