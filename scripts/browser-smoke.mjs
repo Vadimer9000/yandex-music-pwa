@@ -5,6 +5,7 @@ import { access, readFile, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stopChild } from './process.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const temporary = await mkdtemp(join(tmpdir(), 'pwa-browser-'));
@@ -25,14 +26,14 @@ try {
   let serverLog = '', serverError = ''; server.stdout.on('data', bytes => { serverLog += bytes; });
   server.stderr.on('data', bytes => { serverError = (serverError + bytes).slice(-4000); });
   const url = await until(() => {
-    if (server.exitCode !== null) throw Object.assign(new Error('Preview server exited: ' + serverError), { fatal: true });
+    if (server.exitCode !== null || server.signalCode !== null) throw Object.assign(new Error('Preview server exited: ' + serverError), { fatal: true });
     return /Preview: (http:\/\/[^\s]+)/.exec(serverLog)?.[1];
   }, 'preview server');
   let browserLog = '';
   browser = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', '--user-data-dir=' + join(temporary, 'profile'), 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   browser.stderr.on('data', bytes => { browserLog = (browserLog + bytes).slice(-8000); });
   const port = await until(async () => {
-    if (browser.exitCode !== null) throw Object.assign(new Error(browserLog), { fatal: true });
+    if (browser.exitCode !== null || browser.signalCode !== null) throw Object.assign(new Error(browserLog), { fatal: true });
     return (await readFile(join(temporary, 'profile/DevToolsActivePort'), 'utf8')).split('\n')[0];
   }, 'Chromium launch').catch(error => { throw new Error(error.message + '\n' + browserLog); });
   const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
@@ -124,7 +125,6 @@ try {
   }
 } finally {
   ws?.close();
-  const stop = async process => { if (!process || process.exitCode !== null) return; process.kill('SIGTERM'); await Promise.race([new Promise(resolve => process.once('exit', resolve)), pause(1500)]); if (process.exitCode === null) { process.kill('SIGKILL'); await new Promise(resolve => process.once('exit', resolve)); } };
-  await stop(browser); await stop(server);
+  await stopChild(browser); await stopChild(server);
   await rm(temporary, { recursive: true, force: true });
 }

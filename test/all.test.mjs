@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { runInNewContext } from 'node:vm';
 import { Catalog, SOURCES, trackId } from '../src/lib/catalog.js';
 import { fetchBytes, fetchAudio } from '../src/lib/network.js';
 import { TrackPlayer } from '../src/lib/player.js';
+import { stopChild } from '../scripts/process.mjs';
 
 const legacyUrl = 'https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/tracks/123';
 const legacy = { tracks: { '123': legacyUrl } };
@@ -136,4 +138,23 @@ test('build works under a Pages subpath and worker cleanup preserves saved audio
     assert.equal((await readdir(out)).includes('stale.txt'), false);
     assert.equal(await readFile(join(out, 'sw.js'), 'utf8'), before);
   } finally { await rm(temp, { recursive: true, force: true }); }
+});
+
+test('browser test process cleanup handles children terminated by signals', async () => {
+  const child = spawn(process.execPath, ['-e', "console.log('ready');setInterval(()=>{},1000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    await once(child.stdout, 'data');
+    await stopChild(child);
+    assert.equal(child.signalCode, 'SIGTERM');
+    await stopChild(child); // An already reaped child must not wait for a second exit.
+  } finally { await stopChild(child); }
+});
+
+test('browser test process cleanup kills a child that ignores SIGTERM', async () => {
+  const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)"], { stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    await once(child.stdout, 'data');
+    await stopChild(child);
+    assert.equal(child.signalCode, 'SIGKILL');
+  } finally { await stopChild(child); }
 });
