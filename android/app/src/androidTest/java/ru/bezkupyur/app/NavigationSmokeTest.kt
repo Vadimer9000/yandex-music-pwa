@@ -33,7 +33,9 @@ class NavigationSmokeTest {
             }
         }
         // Navigation must remain usable without a token or a loaded catalog.
+        screenshot("home")
         compose.onNodeWithText("Поиск", useUnmergedTree = true).performClick()
+        screenshot("search")
         compose.onNode(hasSetTextAction()).performTextInput("unavailable song")
         compose.onNode(hasSetTextAction()).performTextClearance()
         compose.onNodeWithText("Офлайн", useUnmergedTree = true).performClick()
@@ -68,8 +70,18 @@ class NavigationSmokeTest {
         compose.onNodeWithText("Недоступный трек").performClick()
         compose.onNodeWithContentDescription("Пуск/Пауза").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Следующий").performClick()
-        compose.onAllNodesWithText("Недоступный трек")[1].performClick()
+        compose.onNodeWithContentDescription("Открыть плеер").performClick()
         compose.onNodeWithContentDescription("Пауза/Пуск").assertIsDisplayed().performClick()
+        screenshot("player")
+    }
+
+    private fun screenshot(name: String) {
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        val folder = java.io.File(instrumentation.targetContext.getExternalFilesDir(null), "screenshots").apply { mkdirs() }
+        instrumentation.uiAutomation.takeScreenshot().let { bitmap ->
+            java.io.File(folder, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
     }
 
 }

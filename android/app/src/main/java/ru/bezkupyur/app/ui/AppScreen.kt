@@ -73,6 +73,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -580,6 +582,7 @@ private fun MiniPlayerBar(
         color = Color(0xFF232323),
         modifier = Modifier
             .fillMaxWidth()
+            .semantics { contentDescription = "Открыть плеер" }
             .clickable(onClick = onOpen)
     ) {
         Row(

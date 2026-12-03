@@ -18,7 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -109,7 +109,8 @@ class PlayerViewModel @JvmOverloads constructor(
         val future = MediaController.Builder(ctx, token).buildAsync()
         controllerFuture = future
         future.addListener({
-            cancellableResult {
+            if (future.isCancelled) return@addListener
+            runCatching {
                 val ctrl = future.get()
                 mediaController = ctrl
                 controllerReady.complete(ctrl)
@@ -266,8 +267,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 val tracks = api.getMyWave(token, queueIds).map { decorateTrack(it) }
                 _state.update { state ->
                     val combined = if (append) (state.waveTracks + tracks).distinctBy { it.id } else tracks
-                    val extendsQueue = append && state.activeTab == AppTab.WAVE &&
-                        state.currentQueue.lastOrNull()?.id == state.waveTracks.lastOrNull()?.id
+                    val extendsQueue = append && state.currentQueue.isNotEmpty() &&
+                        state.currentQueue.map { it.id } == state.waveTracks.map { it.id }
                     state.copy(waveTracks = combined, isLoadingList = false,
                         currentQueue = if (extendsQueue) (state.currentQueue + tracks).distinctBy { it.id } else state.currentQueue)
                 }
@@ -414,6 +415,10 @@ class PlayerViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             cancellableResult {
                 api.setLike(token, uid, track.id, newLiked)
+                if (authStore.token != token) {
+                    likingIds.remove(track.id)
+                    return@launch
+                }
                 if (newLiked) likedIds.add(track.id) else likedIds.remove(track.id)
                 _state.update { state ->
                     state.copy(
@@ -492,7 +497,8 @@ class PlayerViewModel @JvmOverloads constructor(
                     .setUri(uri)
                     .setMediaMetadata(metadata)
                     .build()
-                val ctrl = withTimeout(10_000) { controllerReady.await() }
+                val ctrl = withTimeoutOrNull(10_000) { controllerReady.await() }
+                    ?: error("Плеер не ответил. Попробуйте запустить трек снова")
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
                 ctrl.play()
@@ -551,6 +557,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        controllerReady.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
     }

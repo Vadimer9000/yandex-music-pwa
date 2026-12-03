@@ -169,4 +169,32 @@ class StabilityTest {
         assertNull(vm.state.value.account)
         assertNull(AuthStore(app).token)
     }
+    @Test fun v2StorageTemplatesParseNumericIdsDurationsAndAliases() {
+        val catalog = UncensoredCatalog(app, OkHttpClient())
+        val parsed = HashMap<String, UncensoredCatalog.MutableTrackEntry>()
+        catalog.parseV2(org.json.JSONObject("""{
+          "sources": [{
+            "tracksStorages": [{"urlTemplate":"raw.githubusercontent.com/example/music/main/%%",
+              "trackIds":[12,{"id":13,"durationMs":123456}],
+              "tracks":{"14":{"id":99,"durationMs":50000}}}],
+            "tracks":{"12":{"title":"Song","artists":[{"name":"Artist"}]}},
+            "albums":{"1":{"coverUri":"avatars.yandex.net/%%","volumes":[[{"id":13}]]}}
+          }]
+        }"""), parsed)
+        assertEquals(setOf("12", "13", "14"), parsed.keys)
+        assertEquals("https://raw.githubusercontent.com/example/music/main/12", parsed["12"]!!.urls.single())
+        assertEquals("Song", parsed["12"]!!.title)
+        assertEquals("Artist", parsed["12"]!!.artists)
+        assertEquals(123456L, parsed["13"]!!.durationMs)
+        assertEquals("https://avatars.yandex.net/400x400", parsed["13"]!!.coverUrl)
+        assertEquals("https://raw.githubusercontent.com/example/music/main/99", parsed["14"]!!.urls.single())
+    }
+
+    @Test fun metadataWithoutStorageDoesNotInventAnAudioUrl() {
+        val catalog = UncensoredCatalog(app, OkHttpClient())
+        val parsed = HashMap<String, UncensoredCatalog.MutableTrackEntry>()
+        catalog.parseV2(org.json.JSONObject("""{"sources":[{"tracks":{"12":{"title":"Metadata only"}}}]}"""), parsed)
+        assertTrue(parsed.values.all { it.urls.isEmpty() })
+    }
+
 }

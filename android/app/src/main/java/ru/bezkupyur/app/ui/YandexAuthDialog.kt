@@ -3,6 +3,7 @@ package ru.bezkupyur.app.ui
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.widget.TextView
 import android.webkit.CookieManager
@@ -107,8 +108,8 @@ fun YandexAuthDialog(
                         onRelease = { view -> if (view is WebView) view.destroy() },
                         factory = { ctx ->
                             try {
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            WebView(ctx).apply {
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 webViewClient = object : WebViewClient() {
@@ -127,6 +128,12 @@ fun YandexAuthDialog(
                                         request: WebResourceRequest
                                     ): Boolean = checkUrl(request.url.toString()) ||
                                         request.url.scheme !in listOf("https", "http")
+
+                                    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                                        browserError = true
+                                        manualMode = true
+                                        return true
+                                    }
 
                                     override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                         if (request?.isForMainFrame == true) {

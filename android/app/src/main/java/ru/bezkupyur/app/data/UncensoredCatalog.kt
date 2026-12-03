@@ -134,7 +134,7 @@ class UncensoredCatalog(
             }.awaitAll().filterNotNull().forEach { (src, json) ->
                 when (src.kind) {
                     "v1" -> parseV1(json, src, merged)
-                    "v2" -> parseV2(json, src, merged)
+                    "v2" -> parseV2(json, merged)
                     "project" -> parseProject(json, merged)
                 }
             }
@@ -174,7 +174,8 @@ class UncensoredCatalog(
 
     fun allTracks(limit: Int = 500): List<Track> {
         return records.values
-            .sortedByDescending { it.artists.isNotBlank() && !it.title.startsWith("Трек ") }
+            .sortedWith(compareByDescending<Track> { it.artists.isNotBlank() && !it.title.startsWith("Трек ") }
+                .thenBy { it.artists }.thenBy { it.title }.thenBy { it.id })
             .take(limit)
     }
 
@@ -222,7 +223,7 @@ class UncensoredCatalog(
         cacheFile.writeText(arr.toString())
     }
 
-    private class MutableTrackEntry {
+    internal class MutableTrackEntry {
         var title: String = ""
         var artists: String = ""
         var durationMs: Long = 0L
@@ -245,13 +246,44 @@ class UncensoredCatalog(
         }
     }
 
-    private fun parseV2(json: JSONObject, src: SourceSpec, out: MutableMap<String, MutableTrackEntry>) {
+    internal fun parseV2(json: JSONObject, out: MutableMap<String, MutableTrackEntry>) {
         val sourcesArr = json.optJSONArray("sources") ?: return
         for (i in 0 until sourcesArr.length()) {
             val block = sourcesArr.optJSONObject(i) ?: continue
             val blockUrlPrefix = block.optString("url").takeIf { it.startsWith("https://") }
                 ?.let { if (it.endsWith("/")) it else "$it/" }
-                ?: src.audioBase
+
+
+            val storages = block.optJSONArray("tracksStorages") ?: JSONArray()
+            for (storageIndex in 0 until storages.length()) {
+                val storage = storages.optJSONObject(storageIndex) ?: continue
+                val template = storage.optString("urlTemplate")
+                if (template.split("%%").size != 2) continue
+                fun addAudio(rawId: String, rawTarget: String, meta: JSONObject?) {
+                    val id = rawId.substringBefore(':').trim()
+                    val target = rawTarget.substringBefore(':').trim()
+                    if (!id.matches(Regex("[0-9]{1,20}")) || !target.matches(Regex("[0-9]{1,20}"))) return
+                    val rawUrl = template.replace("%%", target)
+                    val url = if (rawUrl.startsWith("https://")) rawUrl else "https://$rawUrl"
+                    val parsed = runCatching { java.net.URI(url) }.getOrNull() ?: return
+                    if (parsed.host.isNullOrBlank() || parsed.userInfo != null || rawUrl.contains("://") && !rawUrl.startsWith("https://")) return
+                    val entry = out.getOrPut(id) { MutableTrackEntry() }
+                    entry.urls.add(url)
+                    meta?.let { applyMeta(entry, it) }
+                }
+                val ids = storage.optJSONArray("trackIds") ?: JSONArray()
+                for (trackIndex in 0 until ids.length()) {
+                    val meta = ids.optJSONObject(trackIndex)
+                    val id = meta?.opt("id")?.toString() ?: ids.opt(trackIndex).toString()
+                    addAudio(id, id, meta)
+                }
+                val aliases = storage.optJSONObject("tracks") ?: JSONObject()
+                for (id in aliases.keys()) {
+                    val meta = aliases.optJSONObject(id)
+                    val target = meta?.opt("id")?.toString() ?: aliases.opt(id).toString()
+                    addAudio(id, target, meta)
+                }
+            }
 
             val tracksObj = block.optJSONObject("tracks")
             if (tracksObj != null) {
@@ -285,6 +317,7 @@ class UncensoredCatalog(
                             if (!id.all { it.isDigit() } || id.isEmpty()) continue
                             val entry = out.getOrPut(id) { MutableTrackEntry() }
                             applyMeta(entry, meta)
+                            applyMeta(entry, album)
                             if (blockUrlPrefix != null) entry.urls.add("$blockUrlPrefix$id")
                         }
                     }
@@ -309,6 +342,7 @@ class UncensoredCatalog(
     }
 
     private fun applyMeta(entry: MutableTrackEntry, meta: JSONObject) {
+        if (entry.durationMs <= 0) entry.durationMs = meta.optLong("durationMs", 0).coerceAtLeast(0)
         if (entry.title.isBlank()) {
             val t = meta.optString("title", "")
             if (t.isNotBlank()) entry.title = t
