@@ -1,0 +1,333 @@
+package ru.bezkupyur.app.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+class UncensoredCatalog(
+    private val context: Context,
+    private val client: OkHttpClient
+) {
+    private val cacheFile = File(context.filesDir, "uncensored_catalog_v2.json")
+    private val records = ConcurrentHashMap<String, Track>()
+
+    val size: Int get() = records.size
+
+    private data class SourceSpec(
+        val name: String,
+        val url: String,
+        val kind: String, // "v1", "v2", "project"
+        val audioBase: String?
+    )
+
+    private val sources = listOf(
+        SourceSpec(
+            name = "Hazzz895-v2",
+            url = "https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/list_v2.json",
+            kind = "v2",
+            audioBase = "https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "Hazzz895-v1",
+            url = "https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/list.json",
+            kind = "v1",
+            audioBase = "https://raw.githubusercontent.com/Hazzz895/FckCensorData/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "fcensor-v2",
+            url = "https://raw.githubusercontent.com/fcensor-data/FkCensorData/refs/heads/main/list_v2.json",
+            kind = "v2",
+            audioBase = null
+        ),
+        SourceSpec(
+            name = "seuyh-v2",
+            url = "https://raw.githubusercontent.com/seuyh/FckCensorDataAdditional/refs/heads/main/list_v2.json",
+            kind = "v2",
+            audioBase = "https://raw.githubusercontent.com/seuyh/FckCensorDataAdditional/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "seuyh-v1",
+            url = "https://raw.githubusercontent.com/seuyh/FckCensorDataAdditional/refs/heads/main/list.json",
+            kind = "v1",
+            audioBase = "https://raw.githubusercontent.com/seuyh/FckCensorDataAdditional/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "kotzillac",
+            url = "https://raw.githubusercontent.com/kotzillac/FckCensorData/refs/heads/main/list.json",
+            kind = "v1",
+            audioBase = "https://raw.githubusercontent.com/kotzillac/FckCensorData/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "d134324",
+            url = "https://raw.githubusercontent.com/d1343243423234/FckCensorData/refs/heads/main/list.json",
+            kind = "v1",
+            audioBase = "https://raw.githubusercontent.com/d1343243423234/FckCensorData/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "S4YN3X",
+            url = "https://raw.githubusercontent.com/S4YN3X/FkCensorData/refs/heads/main/list_v2.json",
+            kind = "v2",
+            audioBase = "https://raw.githubusercontent.com/S4YN3X/FkCensorData/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "artikl95",
+            url = "https://raw.githubusercontent.com/artikl95-source/FckCensorData/refs/heads/main/list_v2_combined.json",
+            kind = "v2",
+            audioBase = "https://raw.githubusercontent.com/artikl95-source/FckCensorData/refs/heads/main/tracks/"
+        ),
+        SourceSpec(
+            name = "YandexUnCensored",
+            url = "https://raw.githubusercontent.com/Iakovyt/Yandex-Music-UnCensored-Data/refs/heads/main/catalog.json",
+            kind = "project",
+            audioBase = "https://raw.githubusercontent.com/Iakovyt/Yandex-Music-UnCensored-Data/refs/heads/main/tracks/"
+        )
+    )
+
+    fun loadFromDisk(): Int {
+        if (!cacheFile.exists()) return 0
+        return runCatching {
+            val arr = JSONArray(cacheFile.readText())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val urlsArr = obj.optJSONArray("urls") ?: JSONArray()
+                val urls = (0 until urlsArr.length()).mapNotNull { urlsArr.optString(it).takeIf { u -> u.isNotBlank() } }
+                if (urls.isEmpty()) continue
+                records[id] = Track(
+                    id = id,
+                    title = obj.optString("title", "Трек $id"),
+                    artists = obj.optString("artists", ""),
+                    durationMs = obj.optLong("durationMs", 0L),
+                    coverUrl = obj.optString("coverUrl").takeIf { it.isNotBlank() },
+                    isUncensored = true,
+                    uncensoredUrls = urls,
+                    sourceTag = "Без купюр"
+                )
+            }
+            records.size
+        }.getOrDefault(0)
+    }
+
+    suspend fun refreshFromGitHub(): Int = withContext(Dispatchers.IO) {
+        val merged = HashMap<String, MutableTrackEntry>()
+        coroutineScope {
+            sources.map { src ->
+                async {
+                    runCatching {
+                        val req = Request.Builder().url(src.url).get().build()
+                        val body = client.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@runCatching null
+                            resp.body?.string()
+                        } ?: return@runCatching null
+                        src to JSONObject(body)
+                    }.getOrNull()
+                }
+            }.awaitAll().filterNotNull().forEach { (src, json) ->
+                when (src.kind) {
+                    "v1" -> parseV1(json, src, merged)
+                    "v2" -> parseV2(json, src, merged)
+                    "project" -> parseProject(json, merged)
+                }
+            }
+        }
+
+        if (merged.isNotEmpty()) {
+            records.clear()
+            for ((id, entry) in merged) {
+                if (entry.urls.isEmpty()) continue
+                records[id] = Track(
+                    id = id,
+                    title = entry.title.ifBlank { "Трек $id" },
+                    artists = entry.artists,
+                    durationMs = entry.durationMs,
+                    coverUrl = entry.coverUrl,
+                    isUncensored = true,
+                    uncensoredUrls = entry.urls.toList(),
+                    sourceTag = "Без купюр"
+                )
+            }
+            saveToDisk()
+        }
+        records.size
+    }
+
+    fun get(trackId: String): Track? = records[trackId]
+
+    fun enrich(track: Track): Track {
+        val unc = records[track.id] ?: return track
+        return track.copy(
+            isUncensored = true,
+            uncensoredUrls = unc.uncensoredUrls,
+            coverUrl = track.coverUrl ?: unc.coverUrl,
+            sourceTag = "Без купюр"
+        )
+    }
+
+    fun allTracks(limit: Int = 500): List<Track> {
+        return records.values
+            .sortedByDescending { it.artists.isNotBlank() && !it.title.startsWith("Трек ") }
+            .take(limit)
+    }
+
+    fun searchLocal(query: String, limit: Int = 100): List<Track> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return allTracks(limit)
+        return records.values.filter {
+            it.id == q ||
+                it.title.lowercase().contains(q) ||
+                it.artists.lowercase().contains(q)
+        }.take(limit)
+    }
+
+    suspend fun findWorkingAudioUrl(urls: List<String>): String? = withContext(Dispatchers.IO) {
+        for (url in urls) {
+            val ok = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Range", "bytes=0-1")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    resp.isSuccessful || resp.code == 206
+                }
+            }.getOrDefault(false)
+            if (ok) return@withContext url
+        }
+        null
+    }
+
+    private fun saveToDisk() {
+        val arr = JSONArray()
+        for (t in records.values) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("artists", t.artists)
+                    put("durationMs", t.durationMs)
+                    put("coverUrl", t.coverUrl ?: "")
+                    put("urls", JSONArray(t.uncensoredUrls))
+                }
+            )
+        }
+        cacheFile.writeText(arr.toString())
+    }
+
+    private class MutableTrackEntry {
+        var title: String = ""
+        var artists: String = ""
+        var durationMs: Long = 0L
+        var coverUrl: String? = null
+        val urls = LinkedHashSet<String>()
+    }
+
+    private fun parseV1(json: JSONObject, src: SourceSpec, out: MutableMap<String, MutableTrackEntry>) {
+        val tracks = json.optJSONObject("tracks") ?: return
+        val keys = tracks.keys()
+        while (keys.hasNext()) {
+            val rawId = keys.next()
+            val id = rawId.substringBefore(':').trim()
+            if (!id.all { it.isDigit() } || id.isEmpty()) continue
+            val url = tracks.optString(rawId).takeIf { it.startsWith("https://") }
+                ?: src.audioBase?.let { "$it$id" }
+                ?: continue
+            val entry = out.getOrPut(id) { MutableTrackEntry() }
+            entry.urls.add(url)
+        }
+    }
+
+    private fun parseV2(json: JSONObject, src: SourceSpec, out: MutableMap<String, MutableTrackEntry>) {
+        val sourcesArr = json.optJSONArray("sources") ?: return
+        for (i in 0 until sourcesArr.length()) {
+            val block = sourcesArr.optJSONObject(i) ?: continue
+            val blockUrlPrefix = block.optString("url").takeIf { it.startsWith("https://") }
+                ?.let { if (it.endsWith("/")) it else "$it/" }
+                ?: src.audioBase
+
+            val tracksObj = block.optJSONObject("tracks")
+            if (tracksObj != null) {
+                val keys = tracksObj.keys()
+                while (keys.hasNext()) {
+                    val rawId = keys.next()
+                    val id = rawId.substringBefore(':').trim()
+                    if (!id.all { it.isDigit() } || id.isEmpty()) continue
+                    val meta = tracksObj.optJSONObject(rawId) ?: JSONObject()
+                    val entry = out.getOrPut(id) { MutableTrackEntry() }
+                    applyMeta(entry, meta)
+                    val custom = meta.optString("customUrl").takeIf { it.startsWith("https://") }
+                        ?: meta.optString("url").takeIf { it.startsWith("https://") }
+                    if (custom != null) entry.urls.add(custom)
+                    if (blockUrlPrefix != null) entry.urls.add("$blockUrlPrefix$id")
+                }
+            }
+
+            val albumsObj = block.optJSONObject("albums")
+            if (albumsObj != null) {
+                val aKeys = albumsObj.keys()
+                while (aKeys.hasNext()) {
+                    val aKey = aKeys.next()
+                    val album = albumsObj.optJSONObject(aKey) ?: continue
+                    val volumes = album.optJSONArray("volumes") ?: continue
+                    for (v in 0 until volumes.length()) {
+                        val vol = volumes.optJSONArray(v) ?: continue
+                        for (tIdx in 0 until vol.length()) {
+                            val meta = vol.optJSONObject(tIdx) ?: continue
+                            val id = meta.opt("id")?.toString()?.substringBefore(':')?.trim().orEmpty()
+                            if (!id.all { it.isDigit() } || id.isEmpty()) continue
+                            val entry = out.getOrPut(id) { MutableTrackEntry() }
+                            applyMeta(entry, meta)
+                            if (blockUrlPrefix != null) entry.urls.add("$blockUrlPrefix$id")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parseProject(json: JSONObject, out: MutableMap<String, MutableTrackEntry>) {
+        val arr = json.optJSONArray("tracks") ?: return
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            if (!id.all { it.isDigit() } || id.isEmpty()) continue
+            val url = obj.optString("url").takeIf { it.startsWith("https://") } ?: continue
+            val entry = out.getOrPut(id) { MutableTrackEntry() }
+            if (entry.title.isBlank()) entry.title = obj.optString("title", "")
+            if (entry.artists.isBlank()) entry.artists = obj.optString("artists", "")
+            if (entry.durationMs <= 0L) entry.durationMs = obj.optLong("durationMs", 0L)
+            entry.urls.add(url)
+        }
+    }
+
+    private fun applyMeta(entry: MutableTrackEntry, meta: JSONObject) {
+        if (entry.title.isBlank()) {
+            val t = meta.optString("title", "")
+            if (t.isNotBlank()) entry.title = t
+        }
+        if (entry.artists.isBlank()) {
+            val artistsArr = meta.optJSONArray("artists")
+            if (artistsArr != null) {
+                val names = (0 until artistsArr.length())
+                    .mapNotNull { artistsArr.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                    .joinToString(", ")
+                if (names.isNotBlank()) entry.artists = names
+            }
+        }
+        if (entry.coverUrl == null) {
+            val cover = meta.optString("coverUri").takeIf { it.isNotBlank() }
+            if (cover != null) {
+                val clean = cover.replace("%%", "400x400")
+                entry.coverUrl = if (clean.startsWith("http")) clean else "https://$clean"
+            }
+        }
+    }
+}

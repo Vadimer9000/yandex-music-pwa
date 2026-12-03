@@ -1,0 +1,235 @@
+package ru.bezkupyur.app.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+class YandexMusicApi(
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+) {
+    companion object {
+        private const val BASE = "https://api.music.yandex.net"
+        private const val SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
+        const val OAUTH_URL =
+            "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
+    }
+
+    private fun requestBuilder(url: String, token: String?): Request.Builder {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Yandex-Music-API")
+            .header("X-Yandex-Music-Client", "YandexMusicAndroid/24023621")
+        if (!token.isNullOrBlank()) {
+            builder.header("Authorization", "OAuth $token")
+        }
+        return builder
+    }
+
+    private suspend fun getJson(url: String, token: String?): JSONObject = withContext(Dispatchers.IO) {
+        val req = requestBuilder(url, token).get().build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("API ${resp.code}: ${body.take(160)}")
+            }
+            JSONObject(body)
+        }
+    }
+
+    private suspend fun postFormJson(url: String, token: String, params: Map<String, String>): JSONObject =
+        withContext(Dispatchers.IO) {
+            val form = FormBody.Builder().apply {
+                for ((k, v) in params) add(k, v)
+            }.build()
+            val req = requestBuilder(url, token).post(form).build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("API ${resp.code}: ${body.take(160)}")
+                }
+                JSONObject(body)
+            }
+        }
+
+    suspend fun getAccountStatus(token: String): AccountInfo {
+        val json = getJson("$BASE/account/status", token).getJSONObject("result")
+        val account = json.getJSONObject("account")
+        val uid = account.optLong("uid").toString()
+        val login = account.optString("login", "")
+        val display = account.optString("displayName", "").ifBlank {
+            account.optString("fullName", "").ifBlank { login.ifBlank { "Яндекс ID" } }
+        }
+        val plusObj = json.optJSONObject("plus")
+        val hasPlus = plusObj?.optBoolean("hasPlus", false) ?: false
+        return AccountInfo(uid = uid, login = login, displayName = display, hasPlus = hasPlus)
+    }
+
+    suspend fun getMyWave(token: String, queue: List<String> = emptyList()): List<Track> {
+        val qParam = if (queue.isNotEmpty()) "?queue=${queue.takeLast(5).joinToString(",")}" else ""
+        val result = getJson("$BASE/rotor/station/user:onyourwave/tracks$qParam", token)
+            .getJSONObject("result")
+        val seq = result.optJSONArray("sequence") ?: return emptyList()
+        val out = ArrayList<Track>(seq.length())
+        for (i in 0 until seq.length()) {
+            val trackObj = seq.optJSONObject(i)?.optJSONObject("track") ?: continue
+            parseTrack(trackObj)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    suspend fun getLikedTrackIds(token: String, uid: String): List<String> {
+        val result = getJson("$BASE/users/$uid/likes/tracks", token).getJSONObject("result")
+        val lib = result.optJSONObject("library") ?: return emptyList()
+        val tracks = lib.optJSONArray("tracks") ?: return emptyList()
+        val ids = ArrayList<String>(tracks.length())
+        for (i in 0 until tracks.length()) {
+            val id = tracks.optJSONObject(i)?.optString("id").orEmpty()
+            if (id.isNotBlank()) ids.add(id)
+        }
+        return ids
+    }
+
+    suspend fun getTracksByIds(token: String, ids: List<String>, likedSet: Set<String> = emptySet()): List<Track> {
+        if (ids.isEmpty()) return emptyList()
+        val out = ArrayList<Track>(ids.size)
+        for (chunk in ids.chunked(100)) {
+            val res = postFormJson("$BASE/tracks", token, mapOf("track-ids" to chunk.joinToString(",")))
+            val arr = res.optJSONArray("result") ?: continue
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                parseTrack(obj, likedSet)?.let { out.add(it) }
+            }
+        }
+        return out
+    }
+
+    suspend fun getPlaylists(token: String, uid: String): List<PlaylistItem> {
+        val arr = getJson("$BASE/users/$uid/playlists/list", token).optJSONArray("result") ?: return emptyList()
+        val out = ArrayList<PlaylistItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val kind = obj.optInt("kind", -1)
+            if (kind < 0) continue
+            val title = obj.optString("title", "Плейлист")
+            val count = obj.optInt("trackCount", 0)
+            val coverUri = obj.optJSONObject("cover")?.optString("uri")
+                ?.takeIf { it.isNotBlank() }
+                ?: obj.optString("ogImage").takeIf { it.isNotBlank() }
+            out.add(
+                PlaylistItem(
+                    uid = obj.optLong("uid", uid.toLongOrNull() ?: 0L).toString(),
+                    kind = kind.toString(),
+                    title = title,
+                    trackCount = count,
+                    coverUrl = formatCover(coverUri)
+                )
+            )
+        }
+        return out
+    }
+
+    suspend fun getPlaylistTracks(
+        token: String,
+        uid: String,
+        kind: String,
+        likedSet: Set<String> = emptySet()
+    ): List<Track> {
+        val result = getJson("$BASE/users/$uid/playlists/$kind", token).getJSONObject("result")
+        val tracks = result.optJSONArray("tracks") ?: return emptyList()
+        val out = ArrayList<Track>(tracks.length())
+        for (i in 0 until tracks.length()) {
+            val item = tracks.optJSONObject(i) ?: continue
+            val trackObj = item.optJSONObject("track") ?: item
+            parseTrack(trackObj, likedSet)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    suspend fun searchTracks(token: String, query: String, likedSet: Set<String> = emptySet()): List<Track> {
+        val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(query, "UTF-8") }
+        val result = getJson("$BASE/search?text=$encoded&type=track&page=0", token).getJSONObject("result")
+        val results = result.optJSONObject("tracks")?.optJSONArray("results") ?: return emptyList()
+        val out = ArrayList<Track>(results.length())
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            parseTrack(obj, likedSet)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    suspend fun setLike(token: String, uid: String, trackId: String, like: Boolean): Boolean {
+        val action = if (like) "add-multiple" else "remove"
+        postFormJson("$BASE/users/$uid/likes/tracks/$action", token, mapOf("track-ids" to trackId))
+        return true
+    }
+
+    suspend fun resolveYandexAudioUrl(token: String, trackId: String): String {
+        val infoArr = getJson("$BASE/tracks/$trackId/download-info", token).optJSONArray("result")
+            ?: throw IllegalStateException("Нет потоков для трека $trackId")
+        var bestUrl: String? = null
+        var bestBitrate = -1
+        for (i in 0 until infoArr.length()) {
+            val item = infoArr.optJSONObject(i) ?: continue
+            val codec = item.optString("codec")
+            val bitrate = item.optInt("bitrateInKbps", 0)
+            val url = item.optString("downloadInfoUrl")
+            if (url.isNotBlank() && (codec == "mp3" || bestUrl == null) && bitrate >= bestBitrate) {
+                bestBitrate = bitrate
+                bestUrl = url
+            }
+        }
+        val downloadInfoUrl = bestUrl ?: throw IllegalStateException("Поток mp3 не найден")
+        val sep = if ('?' in downloadInfoUrl) "&" else "?"
+        val xmlJson = getJson("${downloadInfoUrl}${sep}format=json", token)
+        val host = xmlJson.getString("host")
+        val path = xmlJson.getString("path")
+        val ts = xmlJson.getString("ts")
+        val s = xmlJson.getString("s")
+        val sign = md5(SIGN_SALT + path.removePrefix("/") + s)
+        return "https://$host/get-mp3/$sign/$ts$path"
+    }
+
+    private fun md5(input: String): String {
+        val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray())
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun parseTrack(obj: JSONObject, likedSet: Set<String> = emptySet()): Track? {
+        val id = obj.opt("id")?.toString()?.takeIf { it.isNotBlank() } ?: return null
+        val title = obj.optString("title", "Без названия")
+        val version = obj.optString("version", "").takeIf { it.isNotBlank() }
+        val fullTitle = if (version != null) "$title ($version)" else title
+        val artistsArr = obj.optJSONArray("artists") ?: JSONArray()
+        val artists = (0 until artistsArr.length())
+            .mapNotNull { artistsArr.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+            .joinToString(", ")
+            .ifBlank { "Неизвестный исполнитель" }
+        val durationMs = obj.optLong("durationMs", 0L)
+        val coverUri = obj.optString("coverUri").takeIf { it.isNotBlank() }
+            ?: obj.optJSONArray("albums")?.optJSONObject(0)?.optString("coverUri")?.takeIf { it.isNotBlank() }
+        return Track(
+            id = id,
+            title = fullTitle,
+            artists = artists,
+            durationMs = durationMs,
+            coverUrl = formatCover(coverUri),
+            isLiked = id in likedSet
+        )
+    }
+
+    private fun formatCover(coverUri: String?): String? {
+        if (coverUri.isNullOrBlank()) return null
+        val clean = coverUri.replace("%%", "400x400")
+        return if (clean.startsWith("http")) clean else "https://$clean"
+    }
+}

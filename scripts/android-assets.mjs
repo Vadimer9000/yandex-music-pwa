@@ -1,16 +1,10 @@
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { iconPng } from './icons.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const distDir = join(root, 'dist');
-const assetsWwwDir = join(root, 'android/app/src/main/assets/www');
 const resDir = join(root, 'android/app/src/main/res');
-
-await rm(assetsWwwDir, { recursive: true, force: true });
-await mkdir(assetsWwwDir, { recursive: true });
-await cp(distDir, assetsWwwDir, { recursive: true });
 
 const densities = [
   ['mipmap-mdpi', 48],
@@ -28,4 +22,4 @@ for (const [folder, size] of densities) {
   await writeFile(join(dir, 'ic_launcher_round.png'), png);
 }
 
-console.log('Prepared Android www assets and mipmap launcher icons.');
+console.log('Prepared Android mipmap launcher icons.');

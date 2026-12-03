@@ -1,1 +1,3 @@
-# Keep WebView JS interfaces if added later
+-keep class ru.bezkupyur.app.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

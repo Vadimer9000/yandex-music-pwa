@@ -1,7 +1,7 @@
 <resources>
-    <style name="Theme.BezKupyur" parent="Theme.AppCompat.Light.NoActionBar">
-        <item name="android:statusBarColor">#F5F2EB</item>
-        <item name="android:navigationBarColor">#F5F2EB</item>
-        <item name="android:windowBackground">@android:color/white</item>
+    <style name="Theme.BezKupyur" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#121212</item>
+        <item name="android:navigationBarColor">#121212</item>
+        <item name="android:windowBackground">#121212</item>
     </style>
 </resources>

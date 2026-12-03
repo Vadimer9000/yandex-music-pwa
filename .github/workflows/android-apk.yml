@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   build-apk:
-    name: Build Release APK
+    name: Build Release APK v2.0.0
     runs-on: ubuntu-latest
 
     steps:
@@ -23,11 +23,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Check and build PWA assets
+      - name: Check PWA and prepare Android icons
         run: |
           npm run check
           npm test
-          npm run build
           node scripts/android-assets.mjs
 
       - name: Setup Java 17 (Temurin)
@@ -72,7 +71,7 @@ jobs:
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: app-release-v2
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
@@ -87,9 +86,9 @@ jobs:
             BUILD_DATE=$(date +'%Y-%m-%d')
             SHORT_SHA=$(git rev-parse --short HEAD)
             APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
-            TARGET_APK="BezKupyur-release_${BUILD_DATE}_${SHORT_SHA}.apk"
+            TARGET_APK="BezKupyur-v2.0.0_${BUILD_DATE}_${SHORT_SHA}.apk"
             cp "$APK_PATH" "$TARGET_APK"
-            CAPTION="🎵 *Готова сборка Без купюр (release)!*%0A%0A📱 Яндекс Музыка без купюр: поиск, ссылки, избранное и офлайн-прослушивание%0A💬 _${COMMIT_MSG}_%0A⏰ $(date +'%d.%m.%Y %H:%M:%S UTC')%0A%0A#yandexmusic #bezkupyur"
+            CAPTION=$(printf "🎵 *Без купюр v2.0.0 (release)*\n\n📱 Нативный плеер Яндекс Музыки без цензуры:\n• Яндекс ID (Моя волна, лайки, плейлисты, поиск)\n• Автозамена треков из 8 баз «Без купюр»\n• Плеер в шторке и на экране блокировки (Media3)\n• Офлайн-скачивание треков\n\n💬 _%s_\n⏰ %s\n\n#yandexmusic #bezkupyur #v2" "$COMMIT_MSG" "$(date +'%d.%m.%Y %H:%M:%S UTC')")
             RESP=$(curl -s -F chat_id="${TELEGRAM_CHAT_ID}" \
                  -F "document=@${TARGET_APK};type=application/vnd.android.package-archive" \
                  -F caption="${CAPTION}" \
@@ -99,7 +98,7 @@ jobs:
             if echo "$RESP" | grep -q '"ok":false'; then
               curl -s -F chat_id="${TELEGRAM_CHAT_ID}" \
                    -F "document=@${TARGET_APK};type=application/vnd.android.package-archive" \
-                   -F caption="🎵 Готова сборка Без купюр (release)! $(date +'%d.%m.%Y %H:%M:%S UTC') #yandexmusic #bezkupyur" \
+                   -F caption="🎵 Без купюр v2.0.0 (release) $(date +'%d.%m.%Y %H:%M:%S UTC') #yandexmusic #bezkupyur #v2" \
                    "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" > /dev/null
             fi
           fi
@@ -113,5 +112,5 @@ jobs:
           if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
                  -d chat_id="${TELEGRAM_CHAT_ID}" \
-                 -d text="❌ Ошибка сборки Без купюр: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} #yandexmusic #bezkupyur" > /dev/null
+                 -d text="❌ Ошибка сборки Без купюр v2.0.0: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} #yandexmusic #bezkupyur" > /dev/null
           fi
