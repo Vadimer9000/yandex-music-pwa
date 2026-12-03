@@ -1,0 +1,14 @@
+{
+  "name": "yandex-music-uncensored-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node test/all.test.mjs",
+    "test:browser": "node --experimental-websocket scripts/browser-smoke.mjs",
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/serve.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
