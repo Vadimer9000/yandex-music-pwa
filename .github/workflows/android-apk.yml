@@ -1,0 +1,117 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check and build PWA assets
+        run: |
+          npm run check
+          npm test
+          npm run build
+          node scripts/android-assets.mjs
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare Signing Keystore
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/keystore"
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$GITHUB_WORKSPACE/keystore/release.jks"
+            echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/keystore/release.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore "$GITHUB_WORKSPACE/keystore/release.jks" \
+              -alias bezkupyur \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=BezKupyur, OU=Mobile, O=BezKupyur, L=Moscow, C=RU"
+            echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/keystore/release.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=bezkupyur" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Release APK
+        run: gradle -p android assembleRelease --stacktrace
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Send APK to Telegram
+        if: success()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1 | sed 's/[_*`\[\]]/ /g')
+            BUILD_DATE=$(date +'%Y-%m-%d')
+            SHORT_SHA=$(git rev-parse --short HEAD)
+            APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+            TARGET_APK="BezKupyur-release_${BUILD_DATE}_${SHORT_SHA}.apk"
+            cp "$APK_PATH" "$TARGET_APK"
+            CAPTION="🎵 *Готова сборка Без купюр (release)!*%0A%0A📱 Яндекс Музыка без купюр: поиск, ссылки, избранное и офлайн-прослушивание%0A💬 _${COMMIT_MSG}_%0A⏰ $(date +'%d.%m.%Y %H:%M:%S UTC')%0A%0A#yandexmusic #bezkupyur"
+            RESP=$(curl -s -F chat_id="${TELEGRAM_CHAT_ID}" \
+                 -F "document=@${TARGET_APK};type=application/vnd.android.package-archive" \
+                 -F caption="${CAPTION}" \
+                 -F parse_mode="Markdown" \
+                 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument")
+            echo "Telegram response: $RESP"
+            if echo "$RESP" | grep -q '"ok":false'; then
+              curl -s -F chat_id="${TELEGRAM_CHAT_ID}" \
+                   -F "document=@${TARGET_APK};type=application/vnd.android.package-archive" \
+                   -F caption="🎵 Готова сборка Без купюр (release)! $(date +'%d.%m.%Y %H:%M:%S UTC') #yandexmusic #bezkupyur" \
+                   "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" > /dev/null
+            fi
+          fi
+
+      - name: Notify Telegram on Build Failure
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                 -d chat_id="${TELEGRAM_CHAT_ID}" \
+                 -d text="❌ Ошибка сборки Без купюр: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} #yandexmusic #bezkupyur" > /dev/null
+          fi

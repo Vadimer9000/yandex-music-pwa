@@ -1,3 +1,8 @@
 dist/
 node_modules/
-.DS_Store
+keystore/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+android/app/src/main/res/mipmap-*/
