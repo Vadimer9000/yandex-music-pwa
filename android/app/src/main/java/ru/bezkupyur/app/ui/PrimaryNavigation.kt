@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -16,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -42,11 +44,33 @@ internal fun PrimaryNavigation(activeTab: AppTab, onSelect: (AppTab) -> Unit) {
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
             val style = MaterialTheme.typography.labelMedium
-            // Measure all labels with the real font and accessibility scale; share a size
-            // that fits the longest label, rather than clipping individual destinations.
-            val widest = destinations.maxOf { measurer.measure(it.tab.title, style).size.width }.coerceAtLeast(1)
-            val available = with(density) { (maxWidth / destinations.size - 8.dp).toPx() }
-            val labelSize = (12f * minOf(1f, (available - with(density) { 1.dp.toPx() }).coerceAtLeast(1f) / widest)).sp
+            // Use the same text measurer and font scale as Text, then choose a shared size
+            // that leaves a small safety margin inside each destination's padded width.
+            val widestLabel = destinations.maxBy { measurer.measure(it.tab.title, style, softWrap = false).size.width }.tab.title
+            val available = with(density) {
+                (maxWidth / destinations.size - 10.dp).toPx().toInt().coerceAtLeast(1)
+            }
+            val labelSize = remember(widestLabel, available, style, density, measurer) {
+                var low = 4f
+                var high = style.fontSize.value
+                repeat(14) {
+                    val candidate = (low + high) / 2f
+                    val layout = measurer.measure(
+                        widestLabel,
+                        style.copy(fontSize = candidate.sp),
+                        constraints = Constraints(maxWidth = available),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    if (layout.multiParagraph.maxIntrinsicWidth > available) high = candidate else low = candidate
+                }
+                (low * 0.96f).sp
+            }
+            val labelHeight = with(density) {
+                destinations.maxOf {
+                    measurer.measure(it.tab.title, style.copy(fontSize = labelSize), softWrap = false).size.height
+                }.toDp() + 2.dp
+            }
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 destinations.forEach { destination ->
                     val selected = activeTab == destination.tab || (activeTab == AppTab.OFFLINE && destination.tab == AppTab.MY)
@@ -57,7 +81,7 @@ internal fun PrimaryNavigation(activeTab: AppTab, onSelect: (AppTab) -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(if (selected) destination.filled else destination.outline, null,
                             Modifier.size(24.dp), tint = if (selected) Ink else Muted)
-                        Text(destination.tab.title, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = if (selected) Ink else Muted,
+                        Text(destination.tab.title, modifier = Modifier.fillMaxWidth().heightIn(min = labelHeight), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = if (selected) Ink else Muted,
                             style = style, fontSize = labelSize, maxLines = 1, softWrap = false)
                     }
                 }

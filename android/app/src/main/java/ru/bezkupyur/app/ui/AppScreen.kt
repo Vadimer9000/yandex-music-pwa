@@ -334,7 +334,7 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
                 sources.forEach { source -> FilterChip(selected = selectedSource == source, onClick = { selectedSource = source }, label = { Text(source) }) }
                 FilterChip(selected = downloadedOnly, onClick = { downloadedOnly = !downloadedOnly }, label = { Text("Скачанные") })
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = sortMode == 0, onClick = { sortMode = 0 }, label = { SortChipLabel("По дате добавления") })
                 FilterChip(selected = sortMode == 1, onClick = { sortMode = 1 }, label = { SortChipLabel("А–Я") })
                 FilterChip(selected = sortMode == 2, onClick = { sortMode = 2 }, label = { SortChipLabel("По исполнителю") })
@@ -937,7 +937,8 @@ internal fun PlaybackScrubber(value: Float, onValueChange: (Float) -> Unit,
 private fun SortChipLabel(label: String) {
     val style = MaterialTheme.typography.labelLarge
     val measured = androidx.compose.ui.text.rememberTextMeasurer().measure(label, style, softWrap = false)
-    // Leave a pixel margin for fractional glyph advances at different font scales.
-    val width = with(LocalDensity.current) { measured.size.width.toDp() + 2.dp }
-    Text(label, modifier = Modifier.widthIn(min = width), style = style, maxLines = 1, softWrap = false)
+    // Give the label its full measured width plus room for fractional glyph advances.
+    val width = with(LocalDensity.current) { measured.size.width.toDp() + 8.dp }
+    val height = with(LocalDensity.current) { measured.size.height.toDp() + 2.dp }
+    Text(label, modifier = Modifier.requiredWidth(width).heightIn(min = height), style = style, maxLines = 1, softWrap = false)
 }
