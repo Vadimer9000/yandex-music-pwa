@@ -2,8 +2,7 @@ package ru.bezkupyur.app
 
 import android.app.Application
 import androidx.compose.runtime.collectAsState
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import ru.bezkupyur.app.ui.MusicTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -28,28 +27,35 @@ class NavigationSmokeTest {
                     }
                 }
             )
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MusicTheme {
                 AppScreen(vm.state.collectAsState().value, vm)
             }
         }
         // Navigation must remain usable without a token or a loaded catalog.
         screenshot("home")
-        compose.onNodeWithText("Поиск", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("nav-SEARCH").performClick()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Поиск")
         screenshot("search")
         compose.onNode(hasSetTextAction()).performTextInput("unavailable song")
         compose.onNode(hasSetTextAction()).performTextClearance()
-        compose.onNodeWithText("Офлайн", useUnmergedTree = true).performClick()
-        compose.onNodeWithText("Нет сохранённых треков").assertIsDisplayed()
-        compose.onNodeWithText("Моё", useUnmergedTree = true).performClick()
-        compose.onNodeWithText("Ваша коллекция").assertIsDisplayed()
-        compose.onNodeWithText("Волна", useUnmergedTree = true).performClick()
-        compose.onNodeWithText("Войти через Яндекс ID").performClick()
+        compose.onNodeWithTag("nav-MY").performClick()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Медиатека")
+        compose.onNodeWithTag("offline-chip").performClick()
+        compose.onNodeWithText("Загрузок пока нет").assertIsDisplayed()
+        compose.onNodeWithTag("nav-MY").performClick()
+        compose.onNodeWithTag("offline-chip").assertIsDisplayed()
+        compose.onNodeWithTag("nav-WAVE").performClick()
+        compose.onNodeWithText("Войти в Яндекс ID").performClick()
         if (compose.onAllNodesWithText("Токен вручную").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithText("Токен вручную").performClick()
         }
         compose.onNodeWithText("Войти", useUnmergedTree = true).assertIsNotEnabled()
         compose.onNodeWithText("Отмена").performClick()
-        compose.onAllNodesWithText("Без купюр", useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithTag("nav-UNCENSORED").performClick()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Без купюр")
+        compose.onNodeWithTag("nav-UNCENSORED").assertIsSelected()
+        compose.onNodeWithTag("nav-WAVE").performClick()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Волна")
     }
     @Test fun unavailableTrackDoesNotCrashPlayerControls() {
         compose.setContent {
@@ -63,16 +69,43 @@ class NavigationSmokeTest {
                 }
             )
             val state = vm.state.collectAsState().value
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MusicTheme {
                 AppScreen(state.copy(uncensoredList = listOf(ru.bezkupyur.app.data.Track("1", "Недоступный трек", "Исполнитель"))), vm)
             }
         }
         compose.onNodeWithText("Недоступный трек").performClick()
         compose.onNodeWithContentDescription("Пуск/Пауза").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Следующий").performClick()
+        compose.onNodeWithContentDescription("Следующий").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Открыть плеер").performClick()
         compose.onNodeWithContentDescription("Пауза/Пуск").assertIsDisplayed().performClick()
         screenshot("player")
+        compose.onNodeWithContentDescription("Закрыть плеер").performClick()
+        compose.onNodeWithTag("nav-MY").assertIsDisplayed()
+    }
+
+    @Test fun fullCatalogCanScrollToLastTrackAboveMiniPlayer() {
+        val tracks = (1..1800).map { ru.bezkupyur.app.data.Track("$it", "Запись ${it.toString().padStart(4, '0')}", "Исполнитель", 183000) }
+        compose.setContent {
+            val vm = androidx.lifecycle.viewmodel.compose.viewModel<PlayerViewModel>(
+                factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        @Suppress("UNCHECKED_CAST")
+                        return PlayerViewModel(ApplicationProvider.getApplicationContext<Application>(), autoStart = false) as T
+                    }
+                })
+            MusicTheme {
+                AppScreen(ru.bezkupyur.app.ui.MainUiState(
+                    activeTab = ru.bezkupyur.app.ui.AppTab.UNCENSORED,
+                    uncensoredCount = 1800, uncensoredList = tracks, currentTrack = tracks.first(),
+                    currentQueue = tracks, currentIndex = 0), vm)
+            }
+        }
+        compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex)).performScrollToIndex(1799)
+        val last = compose.onNodeWithText("Запись 1800").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val player = compose.onNodeWithContentDescription("Открыть плеер").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Last track overlaps mini-player", last.bottom <= player.top)
+        compose.onAllNodesWithText("3:03").onFirst().assertExists()
+        screenshot("catalog-last-row")
     }
 
     private fun screenshot(name: String) {

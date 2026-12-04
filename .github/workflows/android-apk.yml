@@ -102,7 +102,7 @@ jobs:
 
       - name: Remove signing key
         if: always()
-        run: rm -f "$RUNNER_TEMP/release.jks"
+        run: python3 -c 'import os, pathlib; pathlib.Path(os.environ["RUNNER_TEMP"], "release.jks").unlink(missing_ok=True)'
 
       - name: Notify Telegram on Build Failure
         if: failure() && github.event_name == 'workflow_dispatch' && inputs.send_to_telegram

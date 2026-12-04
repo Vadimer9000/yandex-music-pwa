@@ -1,0 +1,72 @@
+package ru.bezkupyur.app.ui
+
+import android.graphics.Bitmap
+import android.util.LruCache
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val artworkColors = LruCache<String, Int>(24)
+internal val NeutralArtwork = Color(0xFF41414D)
+
+/** Quantized dominant color, sampled at 32px so full-resolution art never blocks the UI. */
+internal fun dominantArtworkColor(bitmap: Bitmap): Int {
+    val sample = Bitmap.createScaledBitmap(bitmap, 32, 32, true)
+    try {
+        val pixels = IntArray(32 * 32)
+        sample.getPixels(pixels, 0, 32, 0, 0, 32, 32)
+        val buckets = HashMap<Int, IntArray>()
+        for (pixel in pixels) {
+            if (android.graphics.Color.alpha(pixel) < 128) continue
+            val r = android.graphics.Color.red(pixel)
+            val g = android.graphics.Color.green(pixel)
+            val b = android.graphics.Color.blue(pixel)
+            // Ignore empty black/white margins. Keep neutral covers neutral.
+            val light = (r + g + b) / 3
+            if (light < 20 || light > 238) continue
+            val key = (r shr 5 shl 6) or (g shr 5 shl 3) or (b shr 5)
+            val bucket = buckets.getOrPut(key) { IntArray(4) }
+            bucket[0]++; bucket[1] += r; bucket[2] += g; bucket[3] += b
+        }
+        val winner = buckets.values.maxByOrNull { it[0] } ?: return 0xFF41414D.toInt()
+        return android.graphics.Color.rgb(winner[1] / winner[0], winner[2] / winner[0], winner[3] / winner[0])
+    } finally {
+        if (sample !== bitmap) sample.recycle()
+    }
+}
+
+@Composable
+internal fun rememberArtworkColor(url: String?): Color {
+    val context = LocalContext.current
+    // A new URL starts with a neutral scrim, including failures and missing artwork.
+    val target by produceState(NeutralArtwork, url) {
+        value = NeutralArtwork
+        if (url.isNullOrBlank()) return@produceState
+        artworkColors.get(url)?.let { value = Color(it); return@produceState }
+        try {
+            val result = SingletonImageLoader.get(context).execute(
+                ImageRequest.Builder(context).data(url).size(64).allowHardware(false).build())
+            if (result is SuccessResult) {
+                val color = withContext(Dispatchers.Default) { dominantArtworkColor(result.image.toBitmap()) }
+                artworkColors.put(url, color)
+                value = Color(color)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A cover is optional: playback and navigation must keep working offline.
+            value = NeutralArtwork
+        }
+    }
+    return animateColorAsState(target, tween(450), label = "artwork tint").value
+}

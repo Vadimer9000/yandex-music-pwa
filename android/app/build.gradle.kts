@@ -91,8 +91,13 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.kotlinx.coroutines.android)
 
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    // Robolectric's transitive Conscrypt 2.5.2 only bundles x86_64 JNI; the current
+    // ARM64 development host needs the native library included in 2.10.0.
+    testImplementation(libs.conscrypt.openjdk)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockwebserver)

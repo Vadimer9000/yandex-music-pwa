@@ -38,8 +38,9 @@ class YandexMusicApi(
 
     private suspend fun getJson(url: String, token: String?): JSONObject = withContext(Dispatchers.IO) {
         val req = requestBuilder(url, token).get().build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(req).readResponse { resp ->
             val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
+            if (resp.code == 401 || resp.code == 403) throw AuthenticationExpiredException()
             if (!resp.isSuccessful) {
                 throw IllegalStateException("API ${resp.code}: Сервис временно недоступен")
             }
@@ -53,8 +54,9 @@ class YandexMusicApi(
                 for ((k, v) in params) add(k, v)
             }.build()
             val req = requestBuilder(url, token).post(form).build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).readResponse { resp ->
                 val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
+                if (resp.code == 401 || resp.code == 403) throw AuthenticationExpiredException()
                 if (!resp.isSuccessful) {
                     throw IllegalStateException("API ${resp.code}: Сервис временно недоступен")
                 }
@@ -230,7 +232,7 @@ class YandexMusicApi(
 
     private fun formatCover(coverUri: String?): String? {
         if (coverUri.isNullOrBlank()) return null
-        val clean = coverUri.replace("%%", "400x400")
+        val clean = coverUri.replace("%%", "1000x1000")
         return if (clean.startsWith("http")) clean else "https://$clean"
     }
 }

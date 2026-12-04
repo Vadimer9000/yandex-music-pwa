@@ -1,26 +1,55 @@
 package ru.bezkupyur.app.data
 
 import android.content.Context
+import android.util.AtomicFile
+import kotlinx.coroutines.CancellationException
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 class UncensoredCatalog(
     private val context: Context,
     private val client: OkHttpClient
 ) {
     private val cacheFile = File(context.filesDir, "uncensored_catalog_v2.json")
-    private val records = ConcurrentHashMap<String, Track>()
+    @Volatile private var records: Map<String, Track> = emptyMap()
+    @Volatile private var sortedTracks: List<Track> = emptyList()
+    @Volatile private var searchIndex: List<Pair<Track, String>> = emptyList()
+
+    private fun publish(tracks: Map<String, Track>) {
+        val sorted = tracks.values.sortedWith(compareByDescending<Track> {
+            it.artists.isNotBlank() && !it.title.startsWith("Трек ")
+        }.thenBy { it.artists }.thenBy { it.title }.thenBy { it.id })
+        records = tracks.toMap()
+        sortedTracks = sorted
+        searchIndex = sorted.map { it to normalize("${it.id} ${it.title} ${it.artists}") }
+    }
+
+    private fun normalize(text: String) = text.lowercase(Locale.ROOT).replace('ё', 'е')
 
     val size: Int get() = records.size
+
+    val activeSourceCount: Int get() = records.values.asSequence()
+        .flatMap { it.uncensoredUrls.asSequence() }
+        .mapNotNull(::sourceKey)
+        .distinct()
+        .count()
+
+    private fun sourceKey(url: String): String? = runCatching {
+        val uri = java.net.URI(url)
+        val parts = uri.path.split('/').filter(String::isNotBlank)
+        if (uri.host != "raw.githubusercontent.com" || parts.size < 2) null
+        else "${parts[0]}/${parts[1]}"
+    }.getOrNull()
 
     private data class SourceSpec(
         val name: String,
@@ -93,16 +122,16 @@ class UncensoredCatalog(
     )
 
     fun loadFromDisk(): Int {
-        if (!cacheFile.exists()) return 0
         return runCatching {
-            val arr = JSONArray(cacheFile.readText())
+            val arr = JSONArray(AtomicFile(cacheFile).openRead().bufferedReader().use { it.readText() })
+            val loaded = HashMap<String, Track>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
                 val urlsArr = obj.optJSONArray("urls") ?: JSONArray()
                 val urls = (0 until urlsArr.length()).mapNotNull { urlsArr.optString(it).takeIf { u -> u.isNotBlank() } }
                 if (urls.isEmpty()) continue
-                records[id] = Track(
+                loaded[id] = Track(
                     id = id,
                     title = obj.optString("title", "Трек $id"),
                     artists = obj.optString("artists", ""),
@@ -110,54 +139,77 @@ class UncensoredCatalog(
                     coverUrl = obj.optString("coverUrl").takeIf { it.isNotBlank() },
                     isUncensored = true,
                     uncensoredUrls = urls,
-                    sourceTag = "Без купюр"
+                    sourceTag = "Без купюр",
+                    catalogAddedAtMs = obj.optLong("catalogAddedAtMs", 0L)
                 )
             }
+            publish(loaded)
             records.size
         }.getOrDefault(0)
     }
 
     suspend fun refreshFromGitHub(): Int = withContext(Dispatchers.IO) {
         val merged = HashMap<String, MutableTrackEntry>()
-        coroutineScope {
+        val results = coroutineScope {
             sources.map { src ->
                 async {
                     runCatching {
                         val req = Request.Builder().url(src.url).get().build()
-                        val body = client.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) return@runCatching null
-                            resp.body?.string()
+                        val body = client.newCall(req).readResponse { resp ->
+                            if (!resp.isSuccessful) null else resp.body?.string()
                         } ?: return@runCatching null
                         src to JSONObject(body)
-                    }.getOrNull()
+                    }.getOrElse { if (it is CancellationException) throw it else null }
                 }
-            }.awaitAll().filterNotNull().forEach { (src, json) ->
+            }.awaitAll().filterNotNull()
+        }
+        results.forEach { (src, json) ->
                 when (src.kind) {
                     "v1" -> parseV1(json, src, merged)
                     "v2" -> parseV2(json, merged)
                     "project" -> parseProject(json, merged)
                 }
-            }
         }
 
-        if (merged.isNotEmpty()) {
-            records.clear()
+        check(results.isNotEmpty()) { "Не удалось обновить каталог. Проверьте соединение" }
+        if (merged.isNotEmpty()) synchronized(this@UncensoredCatalog) {
+            // A failed source must not erase tracks already available offline.
+            val updated = if (results.size == sources.size) HashMap<String, Track>() else HashMap(records)
+            val importedAt = System.currentTimeMillis()
             for ((id, entry) in merged) {
                 if (entry.urls.isEmpty()) continue
-                records[id] = Track(
+                updated[id] = Track(
                     id = id,
-                    title = entry.title.ifBlank { "Трек $id" },
-                    artists = entry.artists,
-                    durationMs = entry.durationMs,
-                    coverUrl = entry.coverUrl,
+                    title = entry.title.ifBlank { records[id]?.title ?: "Трек $id" },
+                    artists = entry.artists.ifBlank { records[id]?.artists.orEmpty() },
+                    durationMs = entry.durationMs.takeIf { it > 0 } ?: records[id]?.durationMs ?: 0,
+                    coverUrl = entry.coverUrl ?: records[id]?.coverUrl,
                     isUncensored = true,
                     uncensoredUrls = entry.urls.toList(),
-                    sourceTag = "Без купюр"
+                    sourceTag = "Без купюр",
+                    catalogAddedAtMs = records[id]?.catalogAddedAtMs?.takeIf { it > 0 } ?: importedAt
                 )
             }
+            publish(updated)
             saveToDisk()
         }
         records.size
+    }
+
+    suspend fun updateMetadata(metadata: List<Track>) = withContext(Dispatchers.IO) {
+        synchronized(this@UncensoredCatalog) {
+            val updated = HashMap(records)
+            metadata.forEach { remote ->
+                val local = updated[remote.id] ?: return@forEach
+                updated[remote.id] = local.copy(
+                    title = if (local.title.startsWith("Трек ")) remote.title else local.title,
+                    artists = local.artists.ifBlank { remote.artists },
+                    durationMs = local.durationMs.takeIf { it > 0 } ?: remote.durationMs,
+                    coverUrl = local.coverUrl ?: remote.coverUrl)
+            }
+            publish(updated)
+            saveToDisk()
+        }
     }
 
     fun get(trackId: String): Track? = records[trackId]
@@ -166,27 +218,20 @@ class UncensoredCatalog(
         val unc = records[track.id] ?: return track
         return track.copy(
             isUncensored = true,
+            durationMs = track.durationMs.takeIf { it > 0 } ?: unc.durationMs,
             uncensoredUrls = unc.uncensoredUrls,
             coverUrl = track.coverUrl ?: unc.coverUrl,
+            catalogAddedAtMs = track.catalogAddedAtMs.takeIf { it > 0 } ?: unc.catalogAddedAtMs,
             sourceTag = "Без купюр"
         )
     }
 
-    fun allTracks(limit: Int = 500): List<Track> {
-        return records.values
-            .sortedWith(compareByDescending<Track> { it.artists.isNotBlank() && !it.title.startsWith("Трек ") }
-                .thenBy { it.artists }.thenBy { it.title }.thenBy { it.id })
-            .take(limit)
-    }
+    fun allTracks(): List<Track> = sortedTracks
 
-    fun searchLocal(query: String, limit: Int = 100): List<Track> {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return allTracks(limit)
-        return records.values.filter {
-            it.id == q ||
-                it.title.lowercase().contains(q) ||
-                it.artists.lowercase().contains(q)
-        }.take(limit)
+    fun searchLocal(query: String): List<Track> {
+        val words = normalize(query.trim()).split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return allTracks()
+        return searchIndex.filter { (_, text) -> words.all(text::contains) }.map { it.first }
     }
 
     suspend fun findWorkingAudioUrl(urls: List<String>): String? = withContext(Dispatchers.IO) {
@@ -194,13 +239,19 @@ class UncensoredCatalog(
             val ok = runCatching {
                 val req = Request.Builder()
                     .url(url)
-                    .header("Range", "bytes=0-1")
+                    .header("Range", "bytes=0-1023")
                     .get()
                     .build()
-                client.newCall(req).execute().use { resp ->
-                    resp.isSuccessful || resp.code == 206
-                }
-            }.getOrDefault(false)
+                withTimeoutOrNull(4000) {
+                    client.newCall(req).readResponse { resp ->
+                        if (!resp.isSuccessful) false else {
+                            val header = resp.peekBody(3).bytes()
+                            header.size == 3 && (header.contentEquals(byteArrayOf(73, 68, 51)) ||
+                                (header[0].toInt() and 0xff == 0xff && header[1].toInt() and 0xe0 == 0xe0))
+                        }
+                    }
+                } ?: false
+            }.getOrElse { if (it is CancellationException) throw it else false }
             if (ok) return@withContext url
         }
         null
@@ -217,10 +268,19 @@ class UncensoredCatalog(
                     put("durationMs", t.durationMs)
                     put("coverUrl", t.coverUrl ?: "")
                     put("urls", JSONArray(t.uncensoredUrls))
+                    put("catalogAddedAtMs", t.catalogAddedAtMs)
                 }
             )
         }
-        cacheFile.writeText(arr.toString())
+        val file = AtomicFile(cacheFile)
+        val stream = file.startWrite()
+        try {
+            stream.write(arr.toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
     }
 
     internal class MutableTrackEntry {
@@ -317,7 +377,12 @@ class UncensoredCatalog(
                             if (!id.all { it.isDigit() } || id.isEmpty()) continue
                             val entry = out.getOrPut(id) { MutableTrackEntry() }
                             applyMeta(entry, meta)
-                            applyMeta(entry, album)
+                            if (entry.coverUrl == null) {
+                                album.optString("coverUri").takeIf { it.isNotBlank() }?.let { cover ->
+                                    val clean = cover.replace("%%", "1000x1000")
+                                    entry.coverUrl = if (clean.startsWith("http")) clean else "https://$clean"
+                                }
+                            }
                             if (blockUrlPrefix != null) entry.urls.add("$blockUrlPrefix$id")
                         }
                     }
@@ -359,7 +424,7 @@ class UncensoredCatalog(
         if (entry.coverUrl == null) {
             val cover = meta.optString("coverUri").takeIf { it.isNotBlank() }
             if (cover != null) {
-                val clean = cover.replace("%%", "400x400")
+                val clean = cover.replace("%%", "1000x1000")
                 entry.coverUrl = if (clean.startsWith("http")) clean else "https://$clean"
             }
         }

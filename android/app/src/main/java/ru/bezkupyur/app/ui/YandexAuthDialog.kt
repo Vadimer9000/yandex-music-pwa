@@ -10,6 +10,8 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,7 +79,7 @@ fun YandexAuthDialog(
                 }
 
                 if (manualMode) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
                         Text(if (browserError) "Браузер недоступен. Можно войти с OAuth-токеном Яндекс Музыки" else "Вставьте OAuth-токен Яндекс Музыки")
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(

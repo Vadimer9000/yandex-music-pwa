@@ -5,6 +5,9 @@ import android.content.ContextWrapper
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import ru.bezkupyur.app.player.toMediaItem
+import ru.bezkupyur.app.player.toTrack
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -120,9 +123,11 @@ class StabilityTest {
         val restored = OfflineStore(context, OkHttpClient())
         assertEquals("12", restored.getDownloadedTracks().single().id)
         assertTrue(restored.isDownloaded("12"))
+        assertEquals(audio().size.toLong(), restored.totalBytes())
         assertFalse(files.resolve("offline_tracks").listFiles()!!.any { it.extension == "part" })
         restored.deleteTrack("12")
         assertTrue(first.getDownloadedTracks().isEmpty())
+        assertEquals(0L, restored.totalBytes())
     }
 
     @Test fun htmlResponseIsNeverSavedAsAudio() = runBlocking {
@@ -186,7 +191,7 @@ class StabilityTest {
         assertEquals("Song", parsed["12"]!!.title)
         assertEquals("Artist", parsed["12"]!!.artists)
         assertEquals(123456L, parsed["13"]!!.durationMs)
-        assertEquals("https://avatars.yandex.net/400x400", parsed["13"]!!.coverUrl)
+        assertEquals("https://avatars.yandex.net/1000x1000", parsed["13"]!!.coverUrl)
         assertEquals("https://raw.githubusercontent.com/example/music/main/99", parsed["14"]!!.urls.single())
     }
 
@@ -195,6 +200,167 @@ class StabilityTest {
         val parsed = HashMap<String, UncensoredCatalog.MutableTrackEntry>()
         catalog.parseV2(org.json.JSONObject("""{"sources":[{"tracks":{"12":{"title":"Metadata only"}}}]}"""), parsed)
         assertTrue(parsed.values.all { it.urls.isEmpty() })
+    }
+
+    @Test fun fullCatalogAndSearchIncludeEveryTrackBeyondFiveHundred() {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
+        val json = org.json.JSONArray()
+        repeat(1800) { index -> json.put(org.json.JSONObject().apply {
+            put("id", "${index + 1}"); put("title", "Песня ${index + 1}")
+            put("artists", "Исполнитель"); put("durationMs", 123000)
+            put("urls", org.json.JSONArray().put("https://example.invalid/${index + 1}.mp3"))
+        }) }
+        files.resolve("uncensored_catalog_v2.json").writeText(json.toString())
+        val catalog = UncensoredCatalog(context, OkHttpClient())
+        assertEquals(1800, catalog.loadFromDisk())
+        assertEquals(1800, catalog.allTracks().size)
+        assertEquals(1800, catalog.searchLocal("исполнитель").size)
+        assertEquals("1799", catalog.searchLocal("исполнитель 1799").single().id)
+        assertEquals(123000L, catalog.enrich(Track("1799", "Song", "")).durationMs)
+    }
+
+    @Test fun russianTrackCountHandlesTeensAndThousands() {
+        val expected = mapOf(0 to "треков", 1 to "трек", 2 to "трека", 5 to "треков",
+            11 to "треков", 12 to "треков", 14 to "треков", 21 to "трек", 24 to "трека",
+            1011 to "треков", 1672 to "трека")
+        expected.forEach { (number, word) -> assertEquals("$number $word", ru.bezkupyur.app.ui.trackCount(number)) }
+    }
+
+    @Test fun mediaItemsPreserveQueueMetadataAndRadioIdentity() {
+        val original = Track("77", "Title", "Artist", 123000, "https://example.invalid/cover.jpg",
+            isUncensored = true, uncensoredUrls = listOf("https://example.invalid/audio.mp3"))
+        val item = original.toMediaItem(wave = true)
+        assertEquals(original, item.toTrack())
+        assertEquals("bezkupyur", item.localConfiguration?.uri?.scheme)
+        assertTrue(item.mediaMetadata.extras!!.getBoolean(ru.bezkupyur.app.player.WAVE_QUEUE))
+    }
+
+    @Test fun measuredDurationsSurviveRecreationAndIgnoreUnknownValues() {
+        val cache = DurationCache(app)
+        cache.put("duration-test", 175123)
+        cache.put("duration-test", -9223372036854775807L)
+        assertEquals(175123L, DurationCache(app).enrich(Track("duration-test", "", "")).durationMs)
+    }
+
+    @Test fun unauthorizedApiIsDifferentFromTemporaryServerFailure() = runBlocking {
+        val api = YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        assertTrue(runCatching { api.getAccountStatus("test-token") }.exceptionOrNull() is AuthenticationExpiredException)
+        server.enqueue(MockResponse().setResponseCode(503).setBody("{}"))
+        assertFalse(runCatching { api.getAccountStatus("test-token") }.exceptionOrNull() is AuthenticationExpiredException)
+    }
+
+    @Test fun cancellationClosesRequestWhileResponseBodyIsPending() = runBlocking {
+        val cancelled = java.util.concurrent.CountDownLatch(1)
+        val client = OkHttpClient.Builder().eventListener(object : okhttp3.EventListener() {
+            override fun canceled(call: okhttp3.Call) { cancelled.countDown() }
+        }).build()
+        val api = YandexMusicApi(client, server.url("/").toString().trimEnd('/'))
+        server.enqueue(MockResponse().setBody(result("1", "Late")).setBodyDelay(5, TimeUnit.SECONDS))
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { api.searchTracks("test-token", "query") }
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        delay(100)
+        job.cancel()
+        withTimeout(1000) { job.join() }
+        assertTrue(cancelled.await(1, TimeUnit.SECONDS))
+    }
+
+    @Test fun albumMetadataCannotBecomeTrackTitleOrDuration() {
+        val parsed = HashMap<String, UncensoredCatalog.MutableTrackEntry>()
+        UncensoredCatalog(app, OkHttpClient()).parseV2(org.json.JSONObject("""{
+          "sources":[{"albums":{"1":{"title":"Album", "durationMs":9999999,
+            "coverUri":"avatars.yandex.net/%%", "volumes":[[{"id":12}]]}}}]
+        }"""), parsed)
+        assertEquals("", parsed["12"]!!.title)
+        assertEquals(0L, parsed["12"]!!.durationMs)
+        assertEquals("https://avatars.yandex.net/1000x1000", parsed["12"]!!.coverUrl)
+    }
+
+    @Test fun cancellingOfflineDownloadLeavesNoPartialFileOrIndexEntry() = runBlocking {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
+        val store = OfflineStore(context, OkHttpClient())
+        server.enqueue(MockResponse().setBody(Buffer().write(audio())).throttleBody(32, 1, TimeUnit.SECONDS))
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            store.downloadTrack(Track("cancel-test", "Cancelled", ""), server.url("/slow").toString())
+        }
+        assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        delay(100)
+        job.cancel()
+        withTimeout(1500) { job.join() }
+        assertFalse(store.isDownloaded("cancel-test"))
+        assertTrue(store.getDownloadedTracks().isEmpty())
+        assertFalse(files.resolve("offline_tracks").listFiles()!!.any { it.extension == "part" })
+    }
+
+    @Test fun metadataHydrationPersistsWithoutChangingAudioSources() = runBlocking {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
+        files.resolve("uncensored_catalog_v2.json").writeText("""[
+          {"id":"17","title":"Трек 17","artists":"","urls":["https://example.invalid/17.mp3"]}
+        ]""")
+        val catalog = UncensoredCatalog(context, OkHttpClient())
+        catalog.loadFromDisk()
+        catalog.updateMetadata(listOf(Track("17", "Song", "Artist", 178000, "https://example.invalid/cover.jpg")))
+        val restored = UncensoredCatalog(context, OkHttpClient())
+        assertEquals(1, restored.loadFromDisk())
+        val track = restored.allTracks().single()
+        assertEquals("Song", track.title)
+        assertEquals(178000L, track.durationMs)
+        assertEquals(listOf("https://example.invalid/17.mp3"), track.uncensoredUrls)
+        assertTrue(track.isUncensored)
+        assertEquals("17", restored.searchLocal("artist song").single().id)
+    }
+
+    @Test fun interruptedCatalogWriteRecoversAtomicBackup() {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
+        files.resolve("uncensored_catalog_v2.json.bak").writeText("""[
+          {"id":"17","title":"Recovered","urls":["https://example.invalid/17.mp3"]}
+        ]""")
+        val catalog = UncensoredCatalog(context, OkHttpClient())
+        assertEquals(1, catalog.loadFromDisk())
+        assertEquals("Recovered", catalog.allTracks().single().title)
+    }
+
+    @Test fun committedAudioWithoutIndexCanBeRecoveredWithoutNetwork() = runBlocking {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
+        val store = OfflineStore(context, OkHttpClient())
+        store.trackFile("orphan").writeBytes(audio())
+        assertTrue(store.getDownloadedTracks().isEmpty())
+        store.downloadTrack(Track("orphan", "Recovered audio", "Artist"))
+        assertEquals(0, server.requestCount)
+        assertEquals("orphan", OfflineStore(context, OkHttpClient()).getDownloadedTracks().single().id)
+    }
+
+    @Test fun audioProbeSkipsHtmlSuccessAndUsesNextSource() = runBlocking {
+        server.enqueue(MockResponse().setBody("<html>Rate limited</html>"))
+        server.enqueue(MockResponse().setBody(Buffer().write(audio())))
+        val catalog = UncensoredCatalog(app, OkHttpClient())
+        val good = server.url("/good").toString()
+        assertEquals(good, catalog.findWorkingAudioUrl(listOf(server.url("/html").toString(), good)))
+        assertEquals(2, server.requestCount)
+        assertEquals("bytes=0-1023", server.takeRequest().getHeader("Range"))
+    }
+
+    @Test fun resolvedAudioCacheIsBoundedExpiresAndSeparatesAccounts() {
+        var now = 0L
+        val cache = ru.bezkupyur.app.player.AudioUriCache { now }
+        val uri = android.net.Uri.parse("https://example.invalid/signed.mp3")
+        cache.put("1", "account-a", uri)
+        assertEquals(uri, cache.get("1", "account-a"))
+        assertNull(cache.get("1", "account-b"))
+        assertNull(cache.get("1", null))
+        now = 300001
+        assertNull(cache.get("1", "account-a"))
+        cache.put("1", "account-a", uri)
+        cache.remove("1")
+        assertNull(cache.get("1", "account-a"))
+        repeat(40) { cache.put("$it", "account-a", uri) }
+        assertNull(cache.get("0", "account-a"))
+        assertEquals(uri, cache.get("39", "account-a"))
     }
 
 }

@@ -48,18 +48,50 @@ class MediaSessionSmokeTest {
                     override fun onIsPlayingChanged(isPlaying: Boolean) { playing.set(isPlaying) }
                     override fun onPlayerError(exception: PlaybackException) { error.set(exception) }
                 })
-                controller.setMediaItem(MediaItem.Builder().setMediaId("smoke-track").setUri(Uri.fromFile(audio)).build())
+                controller.setMediaItems((0..2).map { index ->
+                    MediaItem.Builder().setMediaId("smoke-$index").setUri(Uri.fromFile(audio))
+                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
+                            .setTitle("Track $index").setArtist("Artist").build()).build()
+                }, 1, 0L)
                 controller.prepare()
                 controller.play()
             }
             compose.waitUntil(15_000) { (ready.get() && playing.get()) || error.get() != null }
             assertNull("Media3 failed to decode the MP3", error.get())
             compose.runOnIdle {
-                assertEquals("smoke-track", controller.currentMediaItem?.mediaId)
+                assertEquals("smoke-1", controller.currentMediaItem?.mediaId)
+                assertEquals(3, controller.mediaItemCount)
+                listOf(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).forEach { assertTrue(controller.isCommandAvailable(it)) }
+                controller.seekToNextMediaItem()
+            }
+            compose.waitUntil(5000) {
+                val current = AtomicBoolean(false)
+                instrumentation.runOnMainSync { current.set(controller.currentMediaItem?.mediaId == "smoke-2") }
+                current.get()
+            }
+            compose.runOnIdle {
+                controller.seekToPreviousMediaItem()
+            }
+            compose.waitUntil(5000) {
+                val current = AtomicBoolean(false)
+                instrumentation.runOnMainSync { current.set(controller.currentMediaItem?.mediaId == "smoke-1" && controller.duration > 0) }
+                current.get()
+            }
+            compose.runOnIdle {
+                assertEquals("Track 1", controller.mediaMetadata.title.toString())
                 assertTrue(controller.duration > 0)
                 controller.pause()
                 controller.seekTo(1000)
                 assertFalse(controller.playWhenReady)
+                controller.seekTo((controller.duration - 150).coerceAtLeast(0))
+                controller.play()
+            }
+            compose.waitUntil(7000) {
+                val advanced = AtomicBoolean(false)
+                instrumentation.runOnMainSync { advanced.set(controller.currentMediaItem?.mediaId == "smoke-2" && controller.isPlaying) }
+                advanced.get()
             }
         } finally {
             compose.runOnIdle { controller.release() }

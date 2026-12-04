@@ -10,7 +10,8 @@ data class Track(
     val uncensoredUrls: List<String> = emptyList(),
     val isLiked: Boolean = false,
     val isDownloaded: Boolean = false,
-    val sourceTag: String = ""
+    val sourceTag: String = "",
+    val catalogAddedAtMs: Long = 0L
 )
 
 data class PlaylistItem(

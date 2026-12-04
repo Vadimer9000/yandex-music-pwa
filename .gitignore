@@ -6,3 +6,6 @@ android/build/
 android/app/build/
 android/app/src/main/assets/www/
 android/app/src/main/res/mipmap-*/
+
+# Machine-specific Android SDK location
+android/local.properties

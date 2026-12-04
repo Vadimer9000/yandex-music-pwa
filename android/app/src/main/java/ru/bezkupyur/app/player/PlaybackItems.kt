@@ -1,0 +1,37 @@
+package ru.bezkupyur.app.player
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import ru.bezkupyur.app.data.Track
+
+internal const val WAVE_QUEUE = "wave_queue"
+private const val AUDIO_URLS = "audio_urls"
+
+internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Builder()
+    .setMediaId(id)
+    .setUri(Uri.Builder().scheme("bezkupyur").authority("track").appendPath(id).build())
+    .setMediaMetadata(MediaMetadata.Builder()
+        .setTitle(title).setArtist(artists)
+        .setAlbumTitle(if (isUncensored) "Без купюр" else "Яндекс Музыка")
+        .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
+        .setExtras(Bundle().apply {
+            putBoolean(WAVE_QUEUE, wave)
+            putBoolean("uncensored", isUncensored)
+            putLong("duration_ms", durationMs)
+            putLong("catalog_added_at_ms", catalogAddedAtMs)
+            putStringArrayList(AUDIO_URLS, ArrayList(uncensoredUrls))
+        }).build())
+    .build()
+
+internal fun MediaItem.toTrack(): Track = Track(
+    id = mediaId,
+    title = mediaMetadata.title?.toString().orEmpty(),
+    artists = mediaMetadata.artist?.toString().orEmpty(),
+    durationMs = mediaMetadata.extras?.getLong("duration_ms") ?: 0L,
+    coverUrl = mediaMetadata.artworkUri?.toString(),
+    isUncensored = mediaMetadata.extras?.getBoolean("uncensored") == true,
+    uncensoredUrls = mediaMetadata.extras?.getStringArrayList(AUDIO_URLS)?.toList().orEmpty(),
+    catalogAddedAtMs = mediaMetadata.extras?.getLong("catalog_added_at_ms") ?: 0L
+)
