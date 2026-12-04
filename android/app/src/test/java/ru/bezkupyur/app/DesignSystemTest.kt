@@ -40,6 +40,23 @@ class DesignSystemTest {
         compose.onNodeWithText("Войти").assertIsEnabled()
     }
 
+    @Test fun manualLoginButtonDisablesForWhitespaceAndClearedToken() {
+        compose.setContent {
+            MusicTheme { YandexAuthDialog(onToken = {}, onDismiss = {}) }
+        }
+        if (compose.onAllNodesWithText("Токен вручную").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText("Токен вручную").performClick()
+        }
+        val login = compose.onNode(hasText("Войти") and hasClickAction())
+        login.assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("   ")
+        login.assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextReplacement("test-oauth-token")
+        login.assertIsEnabled()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        login.assertIsNotEnabled()
+    }
+
     @Test fun navigationLabelsFitNarrowWidthsAndLargeFonts() {
         var width by mutableStateOf(360)
         var scale by mutableFloatStateOf(1f)

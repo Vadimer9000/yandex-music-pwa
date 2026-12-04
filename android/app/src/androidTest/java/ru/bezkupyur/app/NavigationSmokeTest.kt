@@ -49,7 +49,7 @@ class NavigationSmokeTest {
         if (compose.onAllNodesWithText("Токен вручную").fetchSemanticsNodes().isNotEmpty()) {
             compose.onNodeWithText("Токен вручную").performClick()
         }
-        compose.onNodeWithText("Войти").assertIsNotEnabled()
+        compose.onNode(hasText("Войти") and hasClickAction()).assertIsNotEnabled()
         compose.onNodeWithText("Отмена").performClick()
         compose.onNodeWithTag("nav-UNCENSORED").performClick()
         compose.onNodeWithTag("screen-title").assertTextEquals("Без купюр")
