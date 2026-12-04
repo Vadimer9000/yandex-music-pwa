@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
@@ -23,16 +22,13 @@ import ru.bezkupyur.app.MainActivity
 import ru.bezkupyur.app.data.*
 import java.io.IOException
 
-/** The service owns the entire timeline and radio continuation, independent of the Activity. */
+/** Owns the playback timeline and audio resolution. */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val audioUris = AudioUriCache()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var tracks: Map<String, Track> = emptyMap()
-    private var waveJob: Job? = null
-    private var queueRevision = 0L
-    private var queueIds: List<String> = emptyList()
     private lateinit var auth: AuthStore
     private lateinit var api: YandexMusicApi
     private lateinit var catalog: UncensoredCatalog
@@ -78,18 +74,7 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 val items = (0 until player.mediaItemCount).map(player::getMediaItemAt)
-                val ids = items.map { it.mediaId }
-                if (ids != queueIds) {
-                    queueIds = ids
-                    queueRevision++
-                    waveJob?.cancel()
-                    waveJob = null
-                }
                 tracks = items.associate { it.mediaId to it.toTrack() }
-                continueWave(player)
-            }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                continueWave(player)
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 player.currentMediaItem?.mediaId?.let(audioUris::remove)
@@ -108,35 +93,6 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(pendingIntent)
             .build()
-    }
-
-    private fun continueWave(player: Player) {
-        if (player.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) != true ||
-            player.mediaItemCount - player.currentMediaItemIndex > 3 || waveJob?.isActive == true) return
-        val token = auth.token ?: return
-        val revision = queueRevision
-        val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
-        waveJob = scope.launch {
-            // Bounded retry handles a brief outage without an endless busy loop.
-            repeat(3) { attempt ->
-                try {
-                    val next = api.getMyWave(token, ids).filterNot { it.id in ids }.distinctBy { it.id }
-                    if (revision != queueRevision || auth.token != token) return@launch
-                    if (next.isNotEmpty()) {
-                        val ended = player.playbackState == Player.STATE_ENDED
-                        player.addMediaItems(next.map { catalog.enrich(it).toMediaItem(wave = true) })
-                        if (ended && player.hasNextMediaItem()) {
-                            player.seekToNextMediaItem()
-                            player.prepare()
-                        }
-                        return@launch
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { /* Preserve the queue and playing item during a network outage. */ }
-                delay(1500L * (attempt + 1))
-                if (revision != queueRevision || auth.token != token) return@launch
-            }
-        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession

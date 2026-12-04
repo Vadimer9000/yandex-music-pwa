@@ -18,6 +18,8 @@ internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Bui
         .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
         .setExtras(Bundle().apply {
             putBoolean(WAVE_QUEUE, wave)
+            putString("original_yandex_id", originalYandexTrackId)
+            putString("rotor_batch_id", rotorBatchId)
             putBoolean("uncensored", isUncensored)
             putLong("duration_ms", durationMs)
             putLong("catalog_added_at_ms", catalogAddedAtMs)
@@ -27,6 +29,8 @@ internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Bui
 
 internal fun MediaItem.toTrack(): Track = Track(
     id = mediaId,
+    originalYandexTrackId = mediaMetadata.extras?.getString("original_yandex_id"),
+    rotorBatchId = mediaMetadata.extras?.getString("rotor_batch_id"),
     title = mediaMetadata.title?.toString().orEmpty(),
     artists = mediaMetadata.artist?.toString().orEmpty(),
     durationMs = mediaMetadata.extras?.getLong("duration_ms") ?: 0L,

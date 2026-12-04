@@ -11,6 +11,8 @@ data class Track(
     val isLiked: Boolean = false,
     val isDownloaded: Boolean = false,
     val sourceTag: String = "",
+    val originalYandexTrackId: String? = null,
+    val rotorBatchId: String? = null,
     val catalogAddedAtMs: Long = 0L
 )
 

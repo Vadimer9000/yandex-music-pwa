@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.bezkupyur.app.data.WaveStation
+import ru.bezkupyur.app.data.WaveSettings
+import ru.bezkupyur.app.data.WaveRotor
 import ru.bezkupyur.app.data.AccountInfo
 import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.OfflineStore
@@ -48,6 +51,7 @@ data class MainUiState(
     val isRefreshingCatalog: Boolean = false,
     val uncensoredCount: Int = 0,
     val uncensoredSourceCount: Int = 0,
+    val waveStation: WaveStation = WaveStation(),
     val waveTracks: List<Track> = emptyList(),
     val likedTracks: List<Track> = emptyList(),
     val playlists: List<PlaylistItem> = emptyList(),
@@ -107,6 +111,24 @@ class PlayerViewModel @JvmOverloads constructor(
     private val likingIds = HashSet<String>()
     private var downloadedIds: Set<String> = emptySet()
     private var sharedJob: Job? = null
+    private var wavePlaying: Track? = null
+    private var wavePlayingStation: WaveStation? = null
+    private var playedSeconds = 0.0
+    private var lastTick = android.os.SystemClock.elapsedRealtime()
+    private fun feedback(type: String, track: Track? = null, seconds: Double = 0.0, station: WaveStation = _state.value.waveStation) {
+        val token = authStore.token ?: return
+        viewModelScope.launch {
+            cancellableResult { api.sendWaveFeedback(token, station.id, track?.rotorBatchId ?: station.batchId,
+                WaveRotor.feedback(type, track?.originalYandexTrackId, seconds)) }
+                .onFailure { if (it is AuthenticationExpiredException) reportError(it, "Сессия истекла") }
+        }
+    }
+    private fun finishWaveTrack(finished: Boolean) {
+        wavePlaying?.let { feedback(if (finished) "trackFinished" else "skip", it, playedSeconds, wavePlayingStation ?: _state.value.waveStation) }
+        wavePlaying = null
+        playedSeconds = 0.0
+    }
+
 
     init {
         viewModelScope.launch {
@@ -143,7 +165,15 @@ class PlayerViewModel @JvmOverloads constructor(
                 controllerReady.complete(ctrl)
                 ctrl.addListener(object : Player.Listener {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        finishWaveTrack(reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
                         syncControllerQueue(ctrl)
+                        if (mediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true) {
+                            wavePlaying = mediaItem.toTrack()
+                            wavePlayingStation = _state.value.waveStation
+                            lastTick = android.os.SystemClock.elapsedRealtime()
+                            feedback("trackStarted", wavePlaying)
+                            if (ctrl.mediaItemCount - ctrl.currentMediaItemIndex <= 3) loadWave(append = true)
+                        }
                     }
 
                     override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -161,6 +191,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         _state.update { it.copy(isLoadingTrack = playbackState == Player.STATE_BUFFERING) }
+                        if (playbackState == Player.STATE_ENDED) finishWaveTrack(true)
 
                     }
                 })
@@ -192,6 +223,9 @@ class PlayerViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             while (true) {
                 val ctrl = mediaController
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (ctrl?.isPlaying == true && wavePlaying != null) playedSeconds += (now - lastTick) / 1000.0
+                lastTick = now
                 if (ctrl != null && ctrl.currentMediaItem?.mediaId == _state.value.currentTrack?.id) {
                     val pos = ctrl.currentPosition.coerceAtLeast(0L)
                     val dur = ctrl.duration.takeIf { it > 0L } ?: (_state.value.currentTrack?.durationMs ?: 0L)
@@ -275,6 +309,7 @@ class PlayerViewModel @JvmOverloads constructor(
         playbackJob?.cancel()
         sharedJob?.cancel()
         mediaController?.pause()
+        finishWaveTrack(false)
         authStore.clear()
         likedIds.clear()
         _state.update {
@@ -352,17 +387,50 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun loadWave() {
+    fun startTrackWave(track: Track) = startWave(WaveStation("track:${track.originalYandexTrackId ?: track.id}", "Волна по треку: ${track.title}"))
+    fun startPlaylistWave(playlist: PlaylistItem? = null) {
+        val uid = playlist?.uid ?: authStore.uid ?: return
+        startWave(WaveStation("playlist:${uid}_${playlist?.kind ?: "3"}", "Волна по плейлисту: ${playlist?.title ?: "Мне нравится"}"))
+    }
+    fun startWave(station: WaveStation = WaveStation()) {
+        waveJob?.cancel()
+        finishWaveTrack(false)
+        _state.update { it.copy(waveStation = station, waveTracks = emptyList(), activeTab = AppTab.WAVE) }
+        loadWave(start = true)
+    }
+    fun updateWaveSettings(settings: WaveSettings) {
+        waveJob?.cancel()
+        loadWave(settings = settings)
+    }
+    fun loadWave(append: Boolean = false, start: Boolean = false, settings: WaveSettings? = null) {
         val token = authStore.token ?: return
         if (waveJob?.isActive == true) return
+        val station = _state.value.waveStation
         waveJob = viewModelScope.launch {
             _state.update { it.copy(isLoadingWave = true) }
-            cancellableResult { api.getMyWave(token).map(::decorateTrack) }
-                .onSuccess { tracks -> _state.update { it.copy(waveTracks = tracks.distinctBy { track -> track.id }, isLoadingWave = false) } }
-                .onFailure { error ->
-                    _state.update { it.copy(isLoadingWave = false) }
-                    reportError(error, "Не удалось загрузить волну")
+            cancellableResult {
+                if (settings != null) api.setWaveSettings(token, station.id, settings)
+                val old = _state.value.waveTracks
+                val batch = api.getWave(token, station.id, if (append) old.lastOrNull()?.originalYandexTrackId else null)
+                val tracks = batch.tracks.map(::decorateTrack)
+                val ctrl = mediaController
+                val isWave = ctrl?.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true
+                val prefix = if (append) old else if (isWave) _state.value.currentQueue.take(ctrl!!.currentMediaItemIndex + 1) else emptyList()
+                val merged = WaveRotor.append(prefix, tracks)
+                _state.update { it.copy(waveStation = station.copy(batchId = batch.batchId, settings = settings ?: station.settings), waveTracks = merged) }
+                if (isWave && !start) {
+                    if (!append && ctrl!!.currentMediaItemIndex + 1 < ctrl.mediaItemCount)
+                        ctrl.removeMediaItems(ctrl.currentMediaItemIndex + 1, ctrl.mediaItemCount)
+                    ctrl!!.addMediaItems(merged.drop(prefix.size).map { it.toMediaItem(true) })
+                    if (append && merged.size > prefix.size && ctrl.playbackState == Player.STATE_ENDED && ctrl.hasNextMediaItem()) {
+                        ctrl.seekToNextMediaItem()
+                        ctrl.prepare()
+                        ctrl.play()
+                    }
                 }
+                if (start) playQueue(_state.value.waveTracks, 0)
+            }.onFailure { reportError(it, "Не удалось загрузить волну") }
+            _state.update { it.copy(isLoadingWave = false) }
         }
     }
 
@@ -472,6 +540,7 @@ class PlayerViewModel @JvmOverloads constructor(
         playbackJob?.cancel()
         val selected = decorateTrack(queue[index])
         val wave = queue === _state.value.waveTracks
+        if (wave) feedback("radioStarted")
         _progress.value = PlaybackProgress(0, selected.durationMs)
         _state.update { it.copy(currentQueue = queue, currentIndex = index, currentTrack = selected,
             isLoadingTrack = true, positionMs = 0, durationMs = selected.durationMs) }
@@ -487,6 +556,13 @@ class PlayerViewModel @JvmOverloads constructor(
                 ctrl.play()
             }.onFailure { error -> _state.update { it.copy(isLoadingTrack = false, statusMessage = error.message) } }
         }
+    }
+
+    fun dislikeWaveTrack() {
+        wavePlaying?.let { feedback("dislike", it, playedSeconds) }
+        wavePlaying = null
+        playedSeconds = 0.0
+        playNext()
     }
 
     fun playNext() { mediaController?.seekToNextMediaItem() }
@@ -555,7 +631,8 @@ class PlayerViewModel @JvmOverloads constructor(
         val newLiked = track.id !in likedIds
         viewModelScope.launch {
             cancellableResult {
-                api.setLike(token, uid, track.id, newLiked)
+                api.setLike(token, uid, track.originalYandexTrackId ?: track.id, newLiked)
+                if (track.originalYandexTrackId != null && newLiked) feedback("like", track)
                 if (authStore.token != token) {
                     likingIds.remove(track.id)
                     return@launch
@@ -642,7 +719,8 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private fun decorateTrack(track: Track): Track {
-        val unc = durations.enrich(catalog.enrich(track))
+        val decorated = durations.enrich(catalog.enrich(track))
+        val unc = if (track.originalYandexTrackId != null) WaveRotor.preserveOriginal(track, decorated) else decorated
         return unc.copy(
             isLiked = track.id in likedIds,
             isDownloaded = track.id in downloadedIds

@@ -2,6 +2,9 @@ package ru.bezkupyur.app.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -77,17 +80,44 @@ class YandexMusicApi(
         return AccountInfo(uid = uid, login = login, displayName = display, hasPlus = hasPlus)
     }
 
-    suspend fun getMyWave(token: String, queue: List<String> = emptyList()): List<Track> {
-        val qParam = if (queue.isNotEmpty()) "?queue=${queue.takeLast(5).joinToString(",")}" else ""
-        val result = getJson("$baseUrl/rotor/station/user:onyourwave/tracks$qParam", token)
-            .getJSONObject("result")
-        val seq = result.optJSONArray("sequence") ?: return emptyList()
-        val out = ArrayList<Track>(seq.length())
-        for (i in 0 until seq.length()) {
-            val trackObj = seq.optJSONObject(i)?.optJSONObject("track") ?: continue
-            parseTrack(trackObj)?.let { out.add(it) }
+    suspend fun getMyWave(token: String, queue: List<String> = emptyList()): List<Track> =
+        getWave(token, "user:onyourwave", queue.lastOrNull()).tracks
+
+    suspend fun getWave(token: String, station: String, queue: String? = null): WaveBatch {
+        val result = getJson(WaveRotor.tracksUrl(baseUrl, station, queue), token).getJSONObject("result")
+        val batchId = result.optString("batchId").takeIf { it.isNotBlank() }
+        val seq = result.optJSONArray("sequence") ?: return WaveBatch(batchId, emptyList())
+        val tracks = (0 until seq.length()).mapNotNull { i ->
+            seq.optJSONObject(i)?.optJSONObject("track")?.let(::parseTrack)?.let {
+                it.copy(originalYandexTrackId = it.id, rotorBatchId = batchId)
+            }
         }
-        return out
+        return WaveBatch(batchId, tracks)
+    }
+
+    suspend fun sendWaveFeedback(token: String, station: String, batchId: String?, payload: String) {
+        val url = "$baseUrl/rotor/station/$station/feedback".toHttpUrl()
+            .newBuilder().apply { batchId?.let { addQueryParameter("batch-id", it) } }.build()
+        withContext(Dispatchers.IO) {
+            val request = requestBuilder(url.toString(), token).post(payload.toRequestBody("application/json".toMediaType())).build()
+            client.newCall(request).readResponse { response ->
+                if (response.code == 401 || response.code == 403) throw AuthenticationExpiredException()
+                check(response.isSuccessful) { "Rotor feedback: ${response.code}" }
+            }
+        }
+    }
+
+    suspend fun setWaveSettings(token: String, station: String, settings: WaveSettings) {
+        val body = WaveRotor.settingsJson(settings).toRequestBody("application/json; charset=utf-8".toMediaType())
+        withContext(Dispatchers.IO) {
+            val request = requestBuilder("$baseUrl/rotor/station/$station/settings2", token).post(body).build()
+            client.newCall(request).readResponse { response ->
+                val responseBody = response.body?.string() ?: throw IllegalStateException("Пустой ответ API")
+                if (response.code == 401 || response.code == 403) throw AuthenticationExpiredException()
+                if (!response.isSuccessful) throw IllegalStateException("API ${response.code}: Сервис временно недоступен")
+                JSONObject(responseBody)
+            }
+        }
     }
 
     suspend fun getLikedTrackIds(token: String, uid: String): List<String> {

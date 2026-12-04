@@ -180,13 +180,7 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: Color) {
     val tracks = if (state.account != null) state.waveTracks else state.catalogTracks
     val atmosphereHeight = with(LocalDensity.current) { 360.dp.toPx() }
     val loading = if (state.account != null) state.isLoadingWave else state.isRefreshingCatalog
-    var mood by rememberSaveable { mutableIntStateOf(0) }
-    val moods = listOf("Спокойно", "В фокусе", "Движение")
-    val moodColor = when (mood) {
-        1 -> Color(0xFF6689B8)
-        2 -> Color(0xFFB56C42)
-        else -> artworkColor
-    }
+    val moodColor = artworkColor
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(moodColor.copy(alpha = 0.19f), Color.Transparent), endY = atmosphereHeight))) {
         TrackList(tracks, state, vm, loading = loading, empty = when {
@@ -211,12 +205,9 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: Color) {
                             Spacer(Modifier.height(12.dp))
                             WaveVisualizer(color = moodColor, active = state.isPlaying)
                             if (state.account != null) {
-                                Text("Настроение", Modifier.fillMaxWidth(), color = Muted, style = MaterialTheme.typography.labelMedium)
-                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    moods.forEachIndexed { index, label ->
-                                        FilterChip(selected = mood == index, onClick = { mood = index }, label = { Text(label) })
-                                    }
-                                }
+                                Text(state.waveStation.title)
+                                if (state.waveStation.id != "user:onyourwave") TextButton(onClick = { vm.startWave() }) { Text("Вернуться к Моей волне") }
+                                WaveSettingsControls(state, vm)
                             }
                             Spacer(Modifier.height(12.dp))
                             if (state.account == null) {
@@ -444,6 +435,7 @@ private fun Collection(state: MainUiState, vm: PlayerViewModel) {
                 IconButton(onClick = { vm.openPlaylist(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад к коллекции") }
                 Text(state.selectedPlaylist.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            TextButton(onClick = { vm.startPlaylistWave(state.selectedPlaylist) }) { Text("Моя волна по плейлисту") }
             TrackList(state.playlistTracks, state, vm, loading = state.isLoadingLibrary)
         } else if (section == 1 && state.isLoadingLibrary) {
             LoadingTracks()
@@ -487,6 +479,7 @@ private fun Collection(state: MainUiState, vm: PlayerViewModel) {
                 TrackList(tracks, state, vm, empty = "Нет треков")
             }
         } else {
+            TextButton(onClick = { vm.startPlaylistWave() }) { Text("Моя волна по плейлисту") }
             TrackList(state.likedTracks, state, vm, loading = state.isLoadingLibrary, empty = "Здесь появятся треки с отметкой «Мне нравится»")
         }
     }
@@ -566,6 +559,8 @@ private fun TrackRow(
         Box {
             IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
             DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                DropdownMenuItem(text = { Text("Моя волна по треку") }, onClick = { menuExpanded = false; vm.startTrackWave(track) })
+                if (current && track.originalYandexTrackId != null) DropdownMenuItem(text = { Text("Не нравится") }, onClick = { menuExpanded = false; vm.dislikeWaveTrack() })
                 DropdownMenuItem(text = { Text("Добавить в очередь") }, leadingIcon = { Icon(Icons.Default.QueueMusic, null) },
                     onClick = { menuExpanded = false; vm.enqueue(track) })
                 DropdownMenuItem(text = { Text("Играть следующим") }, leadingIcon = { Icon(Icons.Default.SkipNext, null) },
@@ -864,6 +859,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     Icon(Icons.Default.OpenInNew, "Открыть в Яндекс Музыке", tint = Muted)
                 }
             }
+            TextButton(onClick = { vm.startTrackWave(track) }) { Text("Моя волна по треку") }
+            if (track.originalYandexTrackId != null) TextButton(onClick = vm::dislikeWaveTrack) { Text("Не нравится") }
             Text("${state.currentIndex + 1} из ${state.currentQueue.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
             if (showQueue) {
                 SectionTitle("Очередь воспроизведения")
@@ -941,4 +938,29 @@ private fun SortChipLabel(label: String) {
     val width = with(LocalDensity.current) { measured.size.width.toDp() + 8.dp }
     val height = with(LocalDensity.current) { measured.size.height.toDp() + 2.dp }
     Text(label, modifier = Modifier.requiredWidth(width).heightIn(min = height), style = style, maxLines = 1, softWrap = false)
+}
+
+@Composable
+private fun WaveSettingsControls(state: MainUiState, vm: PlayerViewModel) {
+    val s = state.waveStation.settings
+    val groups = listOf("Характер" to listOf("default", "favorite", "discover", "popular"), "Настроение" to listOf("all", "active", "fun", "calm", "sad"), "Язык" to listOf("any", "russian", "not-russian", "without-words"))
+    val labels = listOf(listOf("Любой", "Любимое", "Открытия", "Популярное"), listOf("Любое", "Бодрое", "Весёлое", "Спокойное", "Грустное"), listOf("Любой", "Русский", "Иностранный", "Без слов"))
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        groups.forEachIndexed { index, (title, values) ->
+            var expanded by remember { mutableStateOf(false) }
+            Box {
+                val selected = when (index) { 0 -> s.diversity; 1 -> s.moodEnergy; else -> s.language }
+                TextButton(onClick = { expanded = true }) { Text("$title: ${labels[index][values.indexOf(selected)]}") }
+                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                    values.forEachIndexed { n, value ->
+                        DropdownMenuItem(text = { Text(labels[index][n]) }, onClick = {
+                            expanded = false
+                            vm.updateWaveSettings(when (index) { 0 -> s.copy(diversity = value); 1 -> s.copy(moodEnergy = value); else -> s.copy(language = value) })
+                        })
+                    }
+                }
+            }
+        }
+        TextButton(onClick = { vm.updateWaveSettings(ru.bezkupyur.app.data.WaveSettings()) }) { Text("Сбросить") }
+    }
 }
