@@ -294,6 +294,23 @@ class YandexMusicApi(
         return SearchAlbum(AlbumRef(id = id, title = title), artists, formatCover(cover), year, type)
     }
 
+    suspend fun getAlbumOverview(token: String, ref: AlbumRef): AlbumOverview {
+        require(ref.source == "yandex" && ref.id.isNotEmpty() && ref.id.all(Char::isDigit))
+        val result = getJson("$baseUrl/albums/${ref.id}/with-tracks", token).getJSONObject("result")
+        val album = parseSearchAlbum(result) ?: error("Некорректные данные альбома")
+        val volumes = result.getJSONArray("volumes")
+        // Flatten discs in source order, preserving repeated tracks and their positions.
+        val tracks = buildList {
+            for (disc in 0 until volumes.length()) {
+                val volume = volumes.getJSONArray(disc)
+                for (position in 0 until volume.length()) {
+                    volume.optJSONObject(position)?.let { parseTrack(it) }?.let { add(it) }
+                }
+            }
+        }
+        return AlbumOverview(album, tracks)
+    }
+
     suspend fun getArtistOverview(token: String, ref: ArtistRef): ArtistOverview {
         require(ref.source == "yandex" && ref.id.all(Char::isDigit) && ref.id.isNotEmpty())
         val result = getJson("$baseUrl/artists/${ref.id}/brief-info", token).getJSONObject("result")

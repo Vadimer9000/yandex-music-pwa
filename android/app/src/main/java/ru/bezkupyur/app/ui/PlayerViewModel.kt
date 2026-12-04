@@ -71,6 +71,10 @@ data class MainUiState(
     val searchResults: List<Track> = emptyList(),
     val searchArtists: List<SearchArtist> = emptyList(),
     val selectedArtist: SearchArtist? = null,
+    val selectedAlbum: SearchAlbum? = null,
+    val albumTracks: List<Track> = emptyList(),
+    val albumLoading: Boolean = false,
+    val albumError: String? = null,
     val artistTracks: List<Track> = emptyList(),
     val artistAlbums: List<SearchAlbum> = emptyList(),
     val artistLoading: Boolean = false,
@@ -121,6 +125,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var listenSeconds = 0.0
     private var listenRecorded = false
     private var artistJob: Job? = null
+    private var albumJob: Job? = null
     private var artistAlbumsJob: Job? = null
     private var catalogSearchJob: Job? = null
     private var metadataJob: Job? = null
@@ -619,7 +624,33 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
+    fun closeAlbum() {
+        albumJob?.cancel()
+        _state.update { it.copy(selectedAlbum = null, albumTracks = emptyList(), albumLoading = false, albumError = null) }
+    }
+
+    fun openAlbum(album: SearchAlbum) {
+        closeAlbum()
+        _state.update { it.copy(selectedAlbum = album, albumLoading = true) }
+        val token = authStore.token
+        if (token == null || _state.value.settings.offlineMode) {
+            _state.update { it.copy(albumLoading = false, albumError = if (token == null)
+                "Войдите в аккаунт, чтобы открыть альбом" else "Альбом недоступен в офлайн-режиме") }
+            return
+        }
+        albumJob = viewModelScope.launch {
+            cancellableResult { api.getAlbumOverview(token, album.ref) }.onSuccess { overview ->
+                _state.update { it.copy(selectedAlbum = overview.album, albumTracks = overview.tracks.map(::decorateTrack),
+                    albumLoading = false) }
+            }.onFailure { error ->
+                _state.update { it.copy(albumLoading = false, albumError = "Не удалось загрузить альбом") }
+                if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
+            }
+        }
+    }
+
     fun closeArtist() {
+        closeAlbum()
         artistJob?.cancel()
         artistAlbumsJob?.cancel()
         _state.update { it.copy(selectedArtist = null, artistTracks = emptyList(), artistAlbums = emptyList(),
@@ -627,6 +658,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun openArtist(artist: SearchArtist) {
+        closeAlbum()
         artistJob?.cancel()
         artistAlbumsJob?.cancel()
         _state.update { it.copy(selectedArtist = artist, artistTracks = emptyList(), artistAlbums = emptyList(),
@@ -849,7 +881,9 @@ class PlayerViewModel @JvmOverloads constructor(
         val selectedSource = queue[index]
         val offlineMode = _state.value.settings.offlineMode
         val playableQueue = if (offlineMode) queue.filter { offlineStore.isDownloaded(it.id) } else queue
-        val playableIndex = playableQueue.indexOfFirst { it.id == selectedSource.id }
+        val playableIndex = if (offlineMode) {
+            if (offlineStore.isDownloaded(selectedSource.id)) queue.take(index).count { offlineStore.isDownloaded(it.id) } else -1
+        } else index
         if (playableIndex < 0) {
             _state.update { it.copy(statusMessage = "В офлайн-режиме доступны только сохранённые треки") }
             return
@@ -865,6 +899,7 @@ class PlayerViewModel @JvmOverloads constructor(
             playbackSource = when {
                 wave -> "Моя волна"
                 continuingQueue -> it.playbackSource
+                queue === it.albumTracks -> it.selectedAlbum?.ref?.title ?: "Альбом"
                 queue === it.playlistTracks -> it.selectedPlaylist?.title ?: "Плейлист"
                 queue === it.likedTracks -> "Мне нравится"
                 selected.isUncensored -> "Без купюр"
@@ -985,6 +1020,7 @@ class PlayerViewModel @JvmOverloads constructor(
                         playlistTracks = state.playlistTracks.map { decorateTrack(it) },
                         searchResults = state.searchResults.map { decorateTrack(it) },
                         artistTracks = state.artistTracks.map { decorateTrack(it) },
+                        albumTracks = state.albumTracks.map { decorateTrack(it) },
                         catalogTracks = state.catalogTracks.map { decorateTrack(it) },
                         uncensoredList = state.uncensoredList.map { decorateTrack(it) },
                         offlineTracks = state.offlineTracks.map { decorateTrack(it) },

@@ -177,6 +177,46 @@ class StabilityTest {
         assertFalse(vm.state.value.artistAlbumsLoading)
     }
 
+    @Test fun albumPreservesDiscOrderAndRepeatedTracks() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"id":"90","title":"Album","year":2024,
+          "artists":[{"id":"34","name":"Artist"}],"coverUri":"example.invalid/%%",
+          "volumes":[[{"id":"3","title":"Third"},{"id":"1","title":"First"}],
+                     [{"id":"3","title":"Third again"},{"id":"2","title":"Second"}]]}}"""))
+        val api = YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        val result = api.getAlbumOverview("test", AlbumRef(id = "90", title = "Album"))
+        assertEquals("/albums/90/with-tracks", server.takeRequest().path)
+        assertEquals(listOf("3", "1", "3", "2"), result.tracks.map { it.id })
+        assertEquals(2024, result.album.year)
+        assertEquals("Artist", result.album.artists.single().name)
+        assertNotNull(result.album.coverUrl)
+    }
+
+    @Test fun selectingRepeatedTrackKeepsItsQueuePosition() {
+        val vm = model()
+        val track = Track("3", "Repeated", "Artist")
+        vm.playQueue(listOf(track, Track("1", "Other", "Artist"), track), 2)
+        assertEquals(2, vm.state.value.currentIndex)
+        assertEquals(listOf("3", "1", "3"), vm.state.value.currentQueue.map { it.id })
+    }
+
+    @Test fun albumBackRetainsArtistAndClosingArtistClearsAlbum() {
+        val vm = model() // No token: deterministic authentication error, no network requests.
+        val artist = SearchArtist(ArtistRef(id = "34", name = "Artist"))
+        val album = SearchAlbum(AlbumRef(id = "90", title = "Album"))
+        vm.openArtist(artist)
+        vm.openAlbum(album)
+        assertEquals(album, vm.state.value.selectedAlbum)
+        assertNotNull(vm.state.value.albumError)
+        assertFalse(vm.state.value.albumLoading)
+        vm.closeAlbum()
+        assertEquals(artist, vm.state.value.selectedArtist)
+        assertNull(vm.state.value.selectedAlbum)
+        vm.openAlbum(album)
+        vm.closeArtist()
+        assertNull(vm.state.value.selectedAlbum)
+        assertNull(vm.state.value.selectedArtist)
+    }
+
     @Test fun artistTracksSurviveAlbumFailureAndListeningCountsPersist() = runBlocking {
         AuthStore(app).token = "test-token"
         server.dispatcher = object : Dispatcher() {

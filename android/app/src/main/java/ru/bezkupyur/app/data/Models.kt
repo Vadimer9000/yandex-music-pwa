@@ -55,6 +55,8 @@ data class SearchAlbum(
     val type: String? = null
 )
 
+data class AlbumOverview(val album: SearchAlbum, val tracks: List<Track>)
+
 data class SearchPage<T>(
     val items: List<T>,
     val page: Int,
