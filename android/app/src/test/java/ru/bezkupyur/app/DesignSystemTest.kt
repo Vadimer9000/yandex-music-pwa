@@ -28,6 +28,18 @@ import ru.bezkupyur.app.ui.*
 class DesignSystemTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun manualLoginRequiresNonBlankToken() {
+        compose.setContent {
+            MusicTheme { YandexAuthDialog(onToken = {}, onDismiss = {}) }
+        }
+        if (compose.onAllNodesWithText("Токен вручную").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText("Токен вручную").performClick()
+        }
+        compose.onNodeWithText("Войти").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).performTextInput("test-oauth-token")
+        compose.onNodeWithText("Войти").assertIsEnabled()
+    }
+
     @Test fun navigationLabelsFitNarrowWidthsAndLargeFonts() {
         var width by mutableStateOf(360)
         var scale by mutableFloatStateOf(1f)
