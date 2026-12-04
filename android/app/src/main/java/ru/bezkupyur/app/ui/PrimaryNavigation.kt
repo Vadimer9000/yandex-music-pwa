@@ -57,7 +57,7 @@ internal fun PrimaryNavigation(activeTab: AppTab, onSelect: (AppTab) -> Unit) {
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(if (selected) destination.filled else destination.outline, null,
                             Modifier.size(24.dp), tint = if (selected) Ink else Muted)
-                        Text(destination.tab.title, color = if (selected) Ink else Muted,
+                        Text(destination.tab.title, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = if (selected) Ink else Muted,
                             style = style, fontSize = labelSize, maxLines = 1, softWrap = false)
                     }
                 }
