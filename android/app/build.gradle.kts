@@ -95,9 +95,11 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
-    // Robolectric's transitive Conscrypt 2.5.2 only bundles x86_64 JNI; the current
-    // ARM64 development host needs the native library included in 2.10.0.
-    testImplementation(libs.conscrypt.openjdk)
+    // Only ARM64 needs newer native JNI. Keep Robolectric's compatible default
+    // on x86_64: Conscrypt 2.10's XDH provider fails artifact-download TLS on JDK 17.
+    if (System.getProperty("os.arch") in listOf("aarch64", "arm64")) {
+        testImplementation(libs.conscrypt.openjdk)
+    }
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockwebserver)
