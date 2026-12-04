@@ -44,13 +44,15 @@ internal fun Modifier.playerSwipes(
     onLeft: (() -> Unit)? = null,
     onRight: (() -> Unit)? = null,
     onUp: (() -> Unit)? = null,
-    onDown: (() -> Unit)? = null
+    onDown: (() -> Unit)? = null,
+    onHorizontalOffset: ((Float) -> Unit)? = null
 ): Modifier = composed {
     val haptics = LocalHapticFeedback.current
     val actions by rememberUpdatedState(mapOf(
         SwipeDirection.LEFT to onLeft, SwipeDirection.RIGHT to onRight,
         SwipeDirection.UP to onUp, SwipeDirection.DOWN to onDown
     ))
+    val offsetChanged by rememberUpdatedState(onHorizontalOffset)
     val verticalEnabled = onUp != null || onDown != null
     val enabled = actions.values.any { it != null }
     var x by remember(key) { mutableFloatStateOf(0f) }
@@ -63,12 +65,12 @@ internal fun Modifier.playerSwipes(
             val threshold = 56.dp.toPx()
             var gesture = PlayerSwipeGesture(threshold)
             val start: (androidx.compose.ui.geometry.Offset) -> Unit = {
-                gesture = PlayerSwipeGesture(threshold); x = 0f; y = 0f
+                gesture = PlayerSwipeGesture(threshold); x = 0f; y = 0f; offsetChanged?.invoke(0f)
             }
-            val cancel: () -> Unit = { x = 0f; y = 0f }
+            val cancel: () -> Unit = { x = 0f; y = 0f; offsetChanged?.invoke(0f) }
             val finish: () -> Unit = {
                 val action = actions[gesture.finish()]
-                x = 0f; y = 0f
+                x = 0f; y = 0f; offsetChanged?.invoke(0f)
                 if (action != null) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     action()
@@ -77,8 +79,10 @@ internal fun Modifier.playerSwipes(
             val drag: (Float, Float) -> Unit = { dx, dy ->
                 gesture.drag(dx, dy)
                 // Unsupported directions stay still and never produce haptics.
-                x = if (actions[if (gesture.x < 0) SwipeDirection.LEFT else SwipeDirection.RIGHT] != null)
+                val nextX = if (actions[if (gesture.x < 0) SwipeDirection.LEFT else SwipeDirection.RIGHT] != null)
                     gesture.x.coerceIn(-threshold * 2, threshold * 2) else 0f
+                x = nextX
+                offsetChanged?.invoke(nextX)
                 y = if (actions[if (gesture.y < 0) SwipeDirection.UP else SwipeDirection.DOWN] != null)
                     gesture.y.coerceIn(-threshold * 2, threshold * 2) else 0f
             }

@@ -49,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
@@ -728,8 +729,18 @@ private fun TrackRow(
     val downloading = track.id in state.downloadingIds
     var menuExpanded by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
+    var swipeOffset by remember(track.id) { mutableFloatStateOf(0f) }
+    var swipeDirection by remember(track.id) { mutableIntStateOf(0) }
+    val swipeThreshold = with(LocalDensity.current) { 56.dp.toPx() }
+    val swipeProgress by animateFloatAsState(
+        targetValue = (abs(swipeOffset) / swipeThreshold).coerceIn(0f, 1f),
+        animationSpec = tween(90), label = "track-row-swipe"
+    )
     val context = LocalContext.current
     val rowShape = RoundedCornerShape(12.dp)
+    LaunchedEffect(swipeProgress == 0f) {
+        if (swipeProgress == 0f) swipeDirection = 0
+    }
     if (showSource) AlertDialog(onDismissRequest = { showSource = false },
         title = { Text("Версия без купюр") },
         text = { Text("Запись доступна в открытом каталоге. Источник: ${track.sourceTag.ifBlank { "Без купюр" }}.") },
@@ -740,56 +751,85 @@ private fun TrackRow(
                 if (source != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source))) }
             }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Источник базы") }
         }, dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
-        .playerSwipes(track.id, onLeft = if (state.account != null) ({ vm.toggleLike(track) }) else null)
-        .clip(rowShape).background(if (current) CardDark else Color.Transparent)
-        .clickable(onClick = onPlay).padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        CoverArt(track.coverUrl, Modifier.size(if (featured) 60.dp else 48.dp), radius = if (featured) 12 else 8)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(track.title, color = if (current) Accent else Ink,
-                style = if (featured) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                if (track.isUncensored && state.activeTab != AppTab.UNCENSORED) {
-                    Text("Без купюр", color = Ink, style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1, softWrap = false,
-                        modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(4.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 5.dp, vertical = 1.dp))
+    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(rowShape)
+        .background(when {
+            swipeDirection > 0 -> OfflineGreen.copy(alpha = 0.18f * swipeProgress)
+            swipeDirection < 0 -> Accent.copy(alpha = 0.16f * swipeProgress)
+            else -> Color.Transparent
+        })) {
+        Box(Modifier.matchParentSize()) {
+            if (swipeDirection > 0) Row(Modifier.align(Alignment.CenterStart).padding(start = 16.dp).alpha(swipeProgress),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.QueueMusic, null, tint = OfflineGreen, modifier = Modifier.size(20.dp))
+                Text("Следующим", Modifier.padding(start = 8.dp), color = OfflineGreen, style = MaterialTheme.typography.labelMedium)
+            } else if (swipeDirection < 0) Row(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp).alpha(swipeProgress),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    null, tint = Accent, modifier = Modifier.size(20.dp))
+                Text(if (track.isLiked) "Убрать лайк" else "Мне нравится",
+                    Modifier.padding(start = 8.dp), color = Accent, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        Row(Modifier.fillMaxWidth()
+            .playerSwipes(track.id,
+                onLeft = {
+                    if (state.account != null) vm.toggleLike(track)
+                    else Toast.makeText(context, "Войдите, чтобы отмечать треки", Toast.LENGTH_SHORT).show()
+                },
+                onRight = { vm.enqueue(track, playNext = true) },
+                onHorizontalOffset = { offset ->
+                    swipeOffset = offset
+                    if (offset != 0f) swipeDirection = if (offset < 0f) -1 else 1
+                })
+            .clip(rowShape).background(if (current) CardDark else Color.Transparent)
+            .clickable(onClick = onPlay).padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            CoverArt(track.coverUrl, Modifier.size(if (featured) 60.dp else 48.dp), radius = if (featured) 12 else 8)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(track.title, color = if (current) Accent else Ink,
+                    style = if (featured) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    if (track.isUncensored && state.activeTab != AppTab.UNCENSORED) {
+                        Text("Без купюр", color = Ink, style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, softWrap = false,
+                            modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 5.dp, vertical = 1.dp))
+                    }
+                    Text(track.artists.ifBlank { "Неизвестный исполнитель" }, color = Muted,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(track.artists.ifBlank { "Неизвестный исполнитель" }, color = Muted,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }
-        if (current && state.isPlaying) MiniEqualizer(Modifier.padding(end = 8.dp), Accent)
-        if (track.durationMs > 0 && !featured) Text(formatTime(track.durationMs), color = Muted,
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
-        Box {
-            IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(text = { Text("Моя волна по треку") }, onClick = { menuExpanded = false; vm.startTrackWave(track) })
-                if (current && track.originalYandexTrackId != null) DropdownMenuItem(text = { Text("Не нравится") }, onClick = { menuExpanded = false; vm.dislikeWaveTrack() })
-                DropdownMenuItem(text = { Text("Добавить в очередь") }, leadingIcon = { Icon(Icons.Default.QueueMusic, null) },
-                    onClick = { menuExpanded = false; vm.enqueue(track) })
-                DropdownMenuItem(text = { Text("Играть следующим") }, leadingIcon = { Icon(Icons.Default.SkipNext, null) },
-                    onClick = { menuExpanded = false; vm.enqueue(track, playNext = true) })
-                DropdownMenuItem(text = { Text(if (downloaded) "Удалить загрузку" else "Скачать офлайн") },
-                    enabled = !downloading,
-                    leadingIcon = { Icon(if (downloaded) Icons.Default.Delete else Icons.Default.CloudDownload, null) },
-                    onClick = {
-                        menuExpanded = false
-                        if (onDelete != null) onDelete(track)
-                        else if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track)
-                    })
-                DropdownMenuItem(text = { Text("Информация о версии") }, leadingIcon = { Icon(Icons.Default.Info, null) },
-                    onClick = { menuExpanded = false; showSource = true })
+            if (current && state.isPlaying) MiniEqualizer(Modifier.padding(end = 8.dp), Accent)
+            if (track.durationMs > 0 && !featured) Text(formatTime(track.durationMs), color = Muted,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+            Box {
+                IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(text = { Text("Моя волна по треку") }, onClick = { menuExpanded = false; vm.startTrackWave(track) })
+                    if (current && track.originalYandexTrackId != null) DropdownMenuItem(text = { Text("Не нравится") }, onClick = { menuExpanded = false; vm.dislikeWaveTrack() })
+                    DropdownMenuItem(text = { Text("Добавить в очередь") }, leadingIcon = { Icon(Icons.Default.QueueMusic, null) },
+                        onClick = { menuExpanded = false; vm.enqueue(track) })
+                    DropdownMenuItem(text = { Text("Играть следующим") }, leadingIcon = { Icon(Icons.Default.SkipNext, null) },
+                        onClick = { menuExpanded = false; vm.enqueue(track, playNext = true) })
+                    DropdownMenuItem(text = { Text(if (downloaded) "Удалить загрузку" else "Скачать офлайн") },
+                        enabled = !downloading,
+                        leadingIcon = { Icon(if (downloaded) Icons.Default.Delete else Icons.Default.CloudDownload, null) },
+                        onClick = {
+                            menuExpanded = false
+                            if (onDelete != null) onDelete(track)
+                            else if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track)
+                        })
+                    DropdownMenuItem(text = { Text("Информация о версии") }, leadingIcon = { Icon(Icons.Default.Info, null) },
+                        onClick = { menuExpanded = false; showSource = true })
+                }
             }
+            if (downloading) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), strokeWidth = 2.dp)
+            else if (onDelete != null) IconButton(onClick = { onDelete(track) }) { Icon(Icons.Default.Delete, "Удалить загрузку", tint = Muted) }
+            else if (downloaded) Icon(Icons.Default.OfflinePin, "Сохранено офлайн",
+                Modifier.padding(end = 12.dp).size(16.dp), tint = OfflineGreen)
         }
-        if (downloading) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), strokeWidth = 2.dp)
-        else if (onDelete != null) IconButton(onClick = { onDelete(track) }) { Icon(Icons.Default.Delete, "Удалить загрузку", tint = Muted) }
-        else if (downloaded) Icon(Icons.Default.OfflinePin, "Сохранено офлайн",
-            Modifier.padding(end = 12.dp).size(16.dp), tint = OfflineGreen)
     }
 }
 

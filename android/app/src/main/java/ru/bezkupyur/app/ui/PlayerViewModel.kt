@@ -727,31 +727,44 @@ class PlayerViewModel @JvmOverloads constructor(
     fun toggleLike(track: Track) {
         val token = authStore.token ?: return
         val uid = authStore.uid ?: return
-        if (!likingIds.add(track.id)) return
-        val newLiked = track.id !in likedIds
+        val likeId = canonicalTrackId(track)
+        if (!likingIds.add(likeId)) return
+        val newLiked = likeId !in likedIds && track.id !in likedIds
         viewModelScope.launch {
             cancellableResult {
-                api.setLike(token, uid, track.originalYandexTrackId ?: track.id, newLiked)
+                api.setLike(token, uid, likeId, newLiked)
                 if (track.originalYandexTrackId != null && newLiked) feedback("like", track)
                 if (authStore.token != token) {
-                    likingIds.remove(track.id)
+                    likingIds.remove(likeId)
                     return@launch
                 }
-                if (newLiked) likedIds.add(track.id) else likedIds.remove(track.id)
+                if (newLiked) {
+                    likedIds.add(likeId)
+                    likedIds.add(track.id)
+                } else {
+                    likedIds.remove(likeId)
+                    likedIds.remove(track.id)
+                }
                 _state.update { state ->
+                    val likedTracks = state.likedTracks.filterNot { canonicalTrackId(it) == likeId }
                     state.copy(
-                        currentTrack = state.currentTrack?.let { if (it.id == track.id) it.copy(isLiked = newLiked) else it },
+                        currentTrack = state.currentTrack?.let(::decorateTrack),
                         waveTracks = state.waveTracks.map { decorateTrack(it) },
-                        likedTracks = if (newLiked) (listOf(decorateTrack(track)) + state.likedTracks).distinctBy { it.id }
-                            else state.likedTracks.filterNot { it.id == track.id },
+                        likedTracks = if (newLiked) listOf(decorateTrack(track)) + likedTracks.map(::decorateTrack)
+                            else likedTracks.map(::decorateTrack),
                         playlistTracks = state.playlistTracks.map { decorateTrack(it) },
-                        searchResults = state.searchResults.map { decorateTrack(it) }
+                        searchResults = state.searchResults.map { decorateTrack(it) },
+                        catalogTracks = state.catalogTracks.map { decorateTrack(it) },
+                        uncensoredList = state.uncensoredList.map { decorateTrack(it) },
+                        offlineTracks = state.offlineTracks.map { decorateTrack(it) },
+                        historyTracks = state.historyTracks.map { decorateTrack(it) },
+                        currentQueue = state.currentQueue.map { decorateTrack(it) }
                     )
                 }
             }.onFailure { e ->
                 _state.update { it.copy(statusMessage = "Не удалось изменить отметку «Мне нравится»") }
             }
-            likingIds.remove(track.id)
+            likingIds.remove(likeId)
         }
     }
 
@@ -834,10 +847,12 @@ class PlayerViewModel @JvmOverloads constructor(
         val decorated = durations.enrich(catalog.enrich(track))
         val unc = if (track.originalYandexTrackId != null) WaveRotor.preserveOriginal(track, decorated) else decorated
         return unc.copy(
-            isLiked = track.id in likedIds,
+            isLiked = canonicalTrackId(track) in likedIds || track.id in likedIds,
             isDownloaded = track.id in downloadedIds
         )
     }
+
+    private fun canonicalTrackId(track: Track): String = track.originalYandexTrackId ?: track.id
 
     private fun reportError(error: Throwable, fallback: String) {
         _state.update { it.copy(statusMessage = if (error is AuthenticationExpiredException) error.message else fallback,
