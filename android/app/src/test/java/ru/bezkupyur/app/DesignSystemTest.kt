@@ -18,11 +18,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Config
 import ru.bezkupyur.app.ui.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], qualifiers = "w480dp-h800dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DesignSystemTest {
     @get:Rule val compose = createComposeRule()
 
