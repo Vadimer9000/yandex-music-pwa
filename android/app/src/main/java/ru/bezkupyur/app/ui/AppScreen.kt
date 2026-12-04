@@ -725,7 +725,7 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
                 Text(artist.ref.name, style = MaterialTheme.typography.headlineLarge,
                     modifier = Modifier.padding(top = 16.dp).semantics { heading() })
                 Text("Артист", color = Muted, modifier = Modifier.padding(top = 4.dp))
-                Button(onClick = { vm.playQueue(state.artistTracks, 0) }, enabled = state.artistTracks.isNotEmpty(),
+                Button(onClick = { vm.playArtistTracks() }, enabled = state.artistTracks.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) {
                     Icon(Icons.Default.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
@@ -745,7 +745,7 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
             item(key = "artist-error") { SearchErrorRow(error) { vm.openArtist(artist) } }
         }
         itemsIndexed(state.artistTracks, key = { _, track -> "artist-track:${track.id}" }) { index, track ->
-            TrackRow(track, state, vm, onPlay = { vm.playQueue(state.artistTracks, index) })
+            TrackRow(track, state, vm, onPlay = { vm.playArtistTracks(index) })
         }
         if (!state.artistLoading && state.artistError == null && state.artistTracks.isEmpty()) {
             item(key = "artist-no-tracks") { EmptyState("Треков пока нет", "В каталоге нет доступных треков артиста") }
@@ -814,7 +814,7 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
                     TextButton(onClick = { vm.openArtist(SearchArtist(artist)) }) { Text(artist.name) }
                 }
                 Text(album.year?.toString() ?: "Год выпуска неизвестен", color = Muted)
-                Button(onClick = { vm.playQueue(state.albumTracks, 0) }, enabled = state.albumTracks.isNotEmpty(),
+                Button(onClick = { vm.playAlbumTracks() }, enabled = state.albumTracks.isNotEmpty(),
                     modifier = Modifier.padding(top = 12.dp).testTag("album-play")) { Text("Слушать альбом") }
             }
         }
@@ -823,7 +823,7 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
             item(key = "album-error") { SearchErrorRow(error) { vm.openAlbum(album) } }
         }
         itemsIndexed(state.albumTracks, key = { index, _ -> "album-track:$index" }) { index, track ->
-            TrackRow(track, state, vm, onPlay = { vm.playQueue(state.albumTracks, index) })
+            TrackRow(track, state, vm, onPlay = { vm.playAlbumTracks(index) })
         }
         if (!state.albumLoading && state.albumError == null && state.albumTracks.isEmpty()) {
             item(key = "album-empty") { EmptyState("Треков пока нет", "В альбоме нет доступных треков") }

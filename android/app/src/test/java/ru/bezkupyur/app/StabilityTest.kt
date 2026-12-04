@@ -199,6 +199,57 @@ class StabilityTest {
         assertEquals(listOf("3", "1", "3"), vm.state.value.currentQueue.map { it.id })
     }
 
+    @Test fun albumPlaybackKeepsDiscOrderSelectedOccurrenceAndSourceAfterClosing() = runBlocking {
+        AuthStore(app).token = "test-token"
+        server.enqueue(MockResponse().setBody("""{"result":{"id":"90","title":"Album",
+          "volumes":[[{"id":"3","title":"Third"},{"id":"1","title":"First"}],
+                     [{"id":"3","title":"Reprise"},{"id":"2","title":"Second"}]]}}"""))
+        val vm = model()
+        vm.openAlbum(SearchAlbum(AlbumRef(id = "90", title = "Album")))
+        withTimeout(5000) { vm.state.first { !it.albumLoading } }
+        assertNull(vm.state.value.albumError)
+        vm.playAlbumTracks(2)
+        assertEquals(listOf("3", "1", "3", "2"), vm.state.value.currentQueue.map { it.id })
+        assertEquals(2, vm.state.value.currentIndex)
+        assertEquals("Reprise", vm.state.value.currentTrack?.title)
+        assertEquals("Album", vm.state.value.playbackSource)
+        assertFalse(vm.state.value.isWaveQueue)
+        vm.closeAlbum()
+        vm.playQueue(vm.state.value.currentQueue, 3)
+        assertEquals("Album", vm.state.value.playbackSource)
+        assertEquals("2", vm.state.value.currentTrack?.id)
+        vm.playAlbumTracks()
+        assertEquals("2", vm.state.value.currentTrack?.id)
+    }
+
+    @Test fun artistPlaybackUsesPopularityOrderAndWholeQueue() = runBlocking {
+        AuthStore(app).token = "test-token"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setBody(
+                if (request.path.orEmpty().contains("brief-info"))
+                    """{"result":{"artist":{"id":"34","name":"Artist"},"popularTracks":[
+                      {"id":"3","title":"Popular"},{"id":"1","title":"Other"}]}}"""
+                else """{"result":{"albums":[]}}"""
+            )
+        }
+        val vm = model()
+        vm.openArtist(SearchArtist(ArtistRef(id = "34", name = "Artist")))
+        withTimeout(5000) { vm.state.first { !it.artistLoading } }
+        assertNull(vm.state.value.artistError)
+        vm.playArtistTracks()
+        assertEquals(0, vm.state.value.currentIndex)
+        assertEquals(listOf("3", "1"), vm.state.value.currentQueue.map { it.id })
+        vm.playArtistTracks(1)
+        assertEquals(1, vm.state.value.currentIndex)
+        assertEquals("Artist", vm.state.value.playbackSource)
+        assertFalse(vm.state.value.isWaveQueue)
+        vm.playArtistTracks(99)
+        assertEquals(1, vm.state.value.currentIndex)
+        vm.closeArtist()
+        assertEquals(listOf("3", "1"), vm.state.value.currentQueue.map { it.id })
+        assertEquals("Artist", vm.state.value.playbackSource)
+    }
+
     @Test fun albumBackRetainsArtistAndClosingArtistClearsAlbum() {
         val vm = model() // No token: deterministic authentication error, no network requests.
         val artist = SearchArtist(ArtistRef(id = "34", name = "Artist"))

@@ -875,12 +875,29 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun playQueue(queue: List<Track>, index: Int, startPositionMs: Long = 0L) {
+    fun playArtistTracks(index: Int = 0) {
+        val state = _state.value
+        val artist = state.selectedArtist ?: return
+        playQueue(state.artistTracks, index, source = artist.ref.name, resetShuffle = true)
+    }
+
+    fun playAlbumTracks(index: Int = 0) {
+        val state = _state.value
+        val album = state.selectedAlbum ?: return
+        playQueue(state.albumTracks, index, source = album.ref.title, resetShuffle = true)
+    }
+
+    fun playQueue(
+        queue: List<Track>, index: Int, startPositionMs: Long = 0L,
+        source: String? = null, resetShuffle: Boolean = false
+    ) {
         if (index !in queue.indices) return
         playbackJob?.cancel()
         val selectedSource = queue[index]
         val offlineMode = _state.value.settings.offlineMode
-        val playableQueue = if (offlineMode) queue.filter { offlineStore.isDownloaded(it.id) } else queue
+        // Keep every occurrence and its position, including repeats across album discs.
+        val playableQueue = (if (offlineMode) queue.filter { offlineStore.isDownloaded(it.id) } else queue)
+            .map(::decorateTrack)
         val playableIndex = if (offlineMode) {
             if (offlineStore.isDownloaded(selectedSource.id)) queue.take(index).count { offlineStore.isDownloaded(it.id) } else -1
         } else index
@@ -888,7 +905,7 @@ class PlayerViewModel @JvmOverloads constructor(
             _state.update { it.copy(statusMessage = "В офлайн-режиме доступны только сохранённые треки") }
             return
         }
-        val selected = decorateTrack(playableQueue[playableIndex])
+        val selected = playableQueue[playableIndex]
         val continuingQueue = queue === _state.value.currentQueue
         val wave = queue === _state.value.waveTracks || (continuingQueue && _state.value.isWaveQueue)
         if (wave) feedback("radioStarted")
@@ -897,9 +914,11 @@ class PlayerViewModel @JvmOverloads constructor(
         _state.update { it.copy(currentQueue = playableQueue, currentIndex = playableIndex, currentTrack = selected,
             isWaveQueue = wave,
             playbackSource = when {
+                source != null -> source
                 wave -> "Моя волна"
                 continuingQueue -> it.playbackSource
                 queue === it.albumTracks -> it.selectedAlbum?.ref?.title ?: "Альбом"
+                queue === it.artistTracks -> it.selectedArtist?.ref?.name ?: "Артист"
                 queue === it.playlistTracks -> it.selectedPlaylist?.title ?: "Плейлист"
                 queue === it.likedTracks -> "Мне нравится"
                 selected.isUncensored -> "Без купюр"
@@ -913,6 +932,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 }
                 val ctrl = withTimeoutOrNull(10_000) { controllerReady.await() }
                     ?: error("Плеер не ответил. Попробуйте снова")
+                if (resetShuffle) ctrl.shuffleModeEnabled = false
                 ctrl.setMediaItems(playableQueue.map { it.toMediaItem(wave) }, playableIndex, startPosition)
                 ctrl.prepare()
                 ctrl.play()
