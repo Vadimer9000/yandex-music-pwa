@@ -125,6 +125,76 @@ class StabilityTest {
         assertTrue(page.tracks?.hasNextPage == true)
     }
 
+    @Test fun artistOverviewPreservesSourcePopularityAndArtwork() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"artist":{"id":"34","name":"Artist",
+            "cover":{"uri":"avatars.yandex.net/%%"}},"popularTracks":[
+            {"id":"2","title":"Popular"},{"id":"1","title":"Other"}]}}"""))
+        val api = YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        val overview = api.getArtistOverview("test-token", ArtistRef(id = "34", name = "Artist"))
+        assertTrue(overview.sourceRanked)
+        assertEquals(listOf("2", "1"), overview.popularTracks.map { it.id })
+        assertEquals("https://avatars.yandex.net/1000x1000", overview.artist.coverUrl)
+        assertEquals("/artists/34/brief-info", server.takeRequest().path)
+    }
+
+    @Test fun artistWithoutPopularityFallsBackToCatalogTracks() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"artist":{"id":"34","name":"Artist"}}}"""))
+        server.enqueue(MockResponse().setBody("""{"result":{"tracks":[{"id":"1","title":"Song"}]}}"""))
+        val api = YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        val overview = api.getArtistOverview("test-token", ArtistRef(id = "34", name = "Artist"))
+        assertFalse(overview.sourceRanked)
+        assertEquals("1", overview.popularTracks.single().id)
+    }
+
+    @Test fun artistAlbumsExposeNextPageAndMetadata() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"pager":{"total":21},"albums":[
+            {"id":"56","title":"Record","year":2026}]}}"""))
+        val api = YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        val page = api.getArtistAlbums("test-token", ArtistRef(id = "34", name = "Artist"))
+        assertTrue(page.hasNextPage)
+        assertEquals(2026, page.items.single().year)
+        assertEquals("0", server.takeRequest().requestUrl?.queryParameter("page"))
+    }
+
+    @Test fun closingArtistRejectsDelayedResponsesAndPreservesSearch() = runBlocking {
+        AuthStore(app).token = "test-token"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setBody(
+                if (request.path.orEmpty().contains("brief-info"))
+                    """{"result":{"artist":{"id":"34","name":"Artist"},"popularTracks":[{"id":"1","title":"Song"}]}}"""
+                else """{"result":{"albums":[]}}"""
+            ).setBodyDelay(1, TimeUnit.SECONDS)
+        }
+        val vm = model()
+        vm.openArtist(SearchArtist(ArtistRef(id = "34", name = "Artist")))
+        assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        vm.closeArtist()
+        delay(1200)
+        assertNull(vm.state.value.selectedArtist)
+        assertTrue(vm.state.value.artistTracks.isEmpty())
+        assertTrue(vm.state.value.artistAlbums.isEmpty())
+        assertFalse(vm.state.value.artistLoading)
+        assertFalse(vm.state.value.artistAlbumsLoading)
+    }
+
+    @Test fun artistTracksSurviveAlbumFailureAndListeningCountsPersist() = runBlocking {
+        AuthStore(app).token = "test-token"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty().contains("brief-info")) MockResponse().setBody(
+                    """{"result":{"artist":{"id":"34","name":"Artist"},"popularTracks":[{"id":"1","title":"Song"}]}}"""
+                ) else MockResponse().setResponseCode(500)
+        }
+        val vm = model()
+        vm.openArtist(SearchArtist(ArtistRef(id = "34", name = "Artist")))
+        withTimeout(5000) { vm.state.first { !it.artistLoading && it.artistAlbumsError != null } }
+        assertEquals("1", vm.state.value.artistTracks.single().id)
+        val store = ListeningStore(app)
+        val before = store.counts()["artist-test"] ?: 0L
+        store.record("artist-test")
+        assertEquals(before + 1L, ListeningStore(app).counts()["artist-test"])
+    }
+
     @Test fun clearingSearchCancelsPendingResultsAndSpinner() = runBlocking {
         AuthStore(app).token = "test-token"
         server.enqueue(MockResponse().setBody(result("1", "Old")).setBodyDelay(1, TimeUnit.SECONDS))

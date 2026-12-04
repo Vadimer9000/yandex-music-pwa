@@ -33,6 +33,8 @@ import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.OfflineStore
 import ru.bezkupyur.app.data.PlaylistItem
 import ru.bezkupyur.app.data.SearchArtist
+import ru.bezkupyur.app.data.ListeningStore
+import ru.bezkupyur.app.data.rankArtistTracks
 import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.data.SearchPage
 import ru.bezkupyur.app.data.SearchSection
@@ -68,6 +70,16 @@ data class MainUiState(
     val searchQuery: String = "",
     val searchResults: List<Track> = emptyList(),
     val searchArtists: List<SearchArtist> = emptyList(),
+    val selectedArtist: SearchArtist? = null,
+    val artistTracks: List<Track> = emptyList(),
+    val artistAlbums: List<SearchAlbum> = emptyList(),
+    val artistLoading: Boolean = false,
+    val artistError: String? = null,
+    val artistAlbumsLoading: Boolean = false,
+    val artistAlbumsError: String? = null,
+    val artistAlbumsPage: Int = -1,
+    val artistAlbumsHasMore: Boolean = false,
+    val artistSourceRanked: Boolean = false,
     val searchAlbums: List<SearchAlbum> = emptyList(),
     val searchLoadingSections: Set<SearchSection> = emptySet(),
     val searchErrors: Map<SearchSection, String> = emptyMap(),
@@ -105,6 +117,11 @@ class PlayerViewModel @JvmOverloads constructor(
     private val autoStart: Boolean = true
 ) : AndroidViewModel(application) {
     private val durations = DurationCache(application)
+    private val listeningStore = ListeningStore(application)
+    private var listenSeconds = 0.0
+    private var listenRecorded = false
+    private var artistJob: Job? = null
+    private var artistAlbumsJob: Job? = null
     private var catalogSearchJob: Job? = null
     private var metadataJob: Job? = null
     private val authStore = AuthStore(application)
@@ -188,6 +205,9 @@ class PlayerViewModel @JvmOverloads constructor(
                 controllerReady.complete(ctrl)
                 ctrl.addListener(object : Player.Listener {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        listenSeconds = 0.0
+                        listenRecorded = false
+                        lastTick = android.os.SystemClock.elapsedRealtime()
                         finishWaveTrack(reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
                         syncControllerQueue(ctrl)
                         if (mediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true) {
@@ -248,6 +268,13 @@ class PlayerViewModel @JvmOverloads constructor(
             while (true) {
                 val ctrl = mediaController
                 val now = android.os.SystemClock.elapsedRealtime()
+                if (ctrl?.isPlaying == true && !listenRecorded) {
+                    listenSeconds += ((now - lastTick) / 1000.0).coerceIn(0.0, 1.0)
+                    if (listenSeconds >= 30.0) {
+                        _state.value.currentTrack?.let { listeningStore.record(canonicalTrackId(it)) }
+                        listenRecorded = true
+                    }
+                }
                 if (ctrl?.isPlaying == true && wavePlaying != null) playedSeconds += (now - lastTick) / 1000.0
                 lastTick = now
                 if (ctrl != null && ctrl.currentMediaItem?.mediaId == _state.value.currentTrack?.id) {
@@ -288,6 +315,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun selectTab(tab: AppTab) {
+        closeArtist()
         _state.update { it.copy(activeTab = tab) }
 
     }
@@ -301,6 +329,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 !settings.showUncensoredTab && it.activeTab == AppTab.UNCENSORED) AppTab.WAVE else it.activeTab)
         }
         if (!wasOffline && settings.offlineMode) {
+            closeArtist()
             authJob?.cancel()
             metadataJob?.cancel()
             waveJob?.cancel()
@@ -390,6 +419,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun logout() {
+        closeArtist()
         authJob?.cancel()
         metadataJob?.cancel()
         waveJob?.cancel()
@@ -585,6 +615,57 @@ class PlayerViewModel @JvmOverloads constructor(
                 _state.update { it.copy(playlistTracks = tracks, isLoadingLibrary = false) }
             }.onFailure { e ->
                 _state.update { it.copy(isLoadingLibrary = false, statusMessage = e.message) }
+            }
+        }
+    }
+
+    fun closeArtist() {
+        artistJob?.cancel()
+        artistAlbumsJob?.cancel()
+        _state.update { it.copy(selectedArtist = null, artistTracks = emptyList(), artistAlbums = emptyList(),
+            artistLoading = false, artistAlbumsLoading = false, artistError = null, artistAlbumsError = null) }
+    }
+
+    fun openArtist(artist: SearchArtist) {
+        artistJob?.cancel()
+        artistAlbumsJob?.cancel()
+        _state.update { it.copy(selectedArtist = artist, artistTracks = emptyList(), artistAlbums = emptyList(),
+            artistLoading = true, artistError = null, artistAlbumsError = null, artistAlbumsLoading = false,
+            artistAlbumsPage = -1, artistAlbumsHasMore = false, artistSourceRanked = false) }
+        val token = authStore.token
+        if (token == null || _state.value.settings.offlineMode) {
+            _state.update { it.copy(artistLoading = false, artistError = if (token == null)
+                "Войдите в аккаунт, чтобы открыть артиста" else "Страница артиста недоступна в офлайн-режиме") }
+            return
+        }
+        artistJob = viewModelScope.launch {
+            cancellableResult { api.getArtistOverview(token, artist.ref) }.onSuccess { overview ->
+                val tracks = rankArtistTracks(overview.popularTracks, overview.sourceRanked, listeningStore.counts())
+                    .map(::decorateTrack)
+                _state.update { it.copy(selectedArtist = overview.artist.copy(coverUrl = overview.artist.coverUrl ?: artist.coverUrl),
+                    artistTracks = tracks, artistLoading = false, artistSourceRanked = overview.sourceRanked) }
+            }.onFailure { error ->
+                _state.update { it.copy(artistLoading = false, artistError = "Не удалось загрузить популярные треки") }
+                if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
+            }
+        }
+        loadArtistAlbums()
+    }
+
+    fun loadArtistAlbums() {
+        val state = _state.value
+        val artist = state.selectedArtist ?: return
+        val token = authStore.token ?: return
+        if (state.artistAlbumsLoading || state.settings.offlineMode) return
+        val page = state.artistAlbumsPage + 1
+        _state.update { it.copy(artistAlbumsLoading = true, artistAlbumsError = null) }
+        artistAlbumsJob = viewModelScope.launch {
+            cancellableResult { api.getArtistAlbums(token, artist.ref, page) }.onSuccess { result ->
+                _state.update { it.copy(artistAlbums = (it.artistAlbums + result.items).distinctBy { album -> album.ref.id },
+                    artistAlbumsLoading = false, artistAlbumsPage = page, artistAlbumsHasMore = result.hasNextPage) }
+            }.onFailure { error ->
+                _state.update { it.copy(artistAlbumsLoading = false, artistAlbumsError = "Не удалось загрузить альбомы") }
+                if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
             }
         }
     }
@@ -903,6 +984,7 @@ class PlayerViewModel @JvmOverloads constructor(
                             else likedTracks.map(::decorateTrack),
                         playlistTracks = state.playlistTracks.map { decorateTrack(it) },
                         searchResults = state.searchResults.map { decorateTrack(it) },
+                        artistTracks = state.artistTracks.map { decorateTrack(it) },
                         catalogTracks = state.catalogTracks.map { decorateTrack(it) },
                         uncensoredList = state.uncensoredList.map { decorateTrack(it) },
                         offlineTracks = state.offlineTracks.map { decorateTrack(it) },

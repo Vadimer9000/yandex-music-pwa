@@ -35,6 +35,18 @@ data class SearchArtist(
     val coverUrl: String? = null
 )
 
+data class ArtistOverview(
+    val artist: SearchArtist,
+    val popularTracks: List<Track>,
+    val sourceRanked: Boolean
+)
+
+/** Source order is authoritative; local counts only rank an unranked catalog response. */
+fun rankArtistTracks(tracks: List<Track>, sourceRanked: Boolean, plays: Map<String, Long>): List<Track> {
+    val unique = tracks.distinctBy { it.originalYandexTrackId ?: it.id }
+    return if (sourceRanked) unique else unique.sortedByDescending { plays[it.originalYandexTrackId ?: it.id] ?: 0L }
+}
+
 data class SearchAlbum(
     val ref: AlbumRef,
     val artists: List<ArtistRef> = emptyList(),

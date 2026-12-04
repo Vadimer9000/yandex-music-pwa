@@ -294,6 +294,30 @@ class YandexMusicApi(
         return SearchAlbum(AlbumRef(id = id, title = title), artists, formatCover(cover), year, type)
     }
 
+    suspend fun getArtistOverview(token: String, ref: ArtistRef): ArtistOverview {
+        require(ref.source == "yandex" && ref.id.all(Char::isDigit) && ref.id.isNotEmpty())
+        val result = getJson("$baseUrl/artists/${ref.id}/brief-info", token).getJSONObject("result")
+        val artist = result.optJSONObject("artist")?.let(::parseSearchArtist)
+            ?: SearchArtist(ref)
+        val popular = result.optJSONArray("popularTracks") ?: JSONArray()
+        val ranked = (0 until popular.length()).mapNotNull { popular.optJSONObject(it)?.let(::parseTrack) }
+        if (ranked.isNotEmpty()) return ArtistOverview(artist, ranked, sourceRanked = true)
+        val tracks = getJson("$baseUrl/artists/${ref.id}/tracks?page=0&page-size=100", token)
+            .getJSONObject("result").optJSONArray("tracks") ?: JSONArray()
+        val fallback = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.let(::parseTrack) }
+        return ArtistOverview(artist, fallback, sourceRanked = false)
+    }
+
+    suspend fun getArtistAlbums(token: String, ref: ArtistRef, page: Int = 0): SearchPage<SearchAlbum> {
+        require(ref.source == "yandex" && ref.id.all(Char::isDigit) && ref.id.isNotEmpty())
+        val result = getJson("$baseUrl/artists/${ref.id}/direct-albums?page=$page&page-size=20&sort-by=year", token)
+            .getJSONObject("result")
+        val array = result.optJSONArray("albums") ?: JSONArray()
+        val albums = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::parseSearchAlbum) }
+        val total = result.optJSONObject("pager")?.optInt("total", -1)?.takeIf { it >= 0 }
+        return SearchPage(albums, page, total, if (total != null) (page + 1) * 20 < total else array.length() == 20)
+    }
+
     suspend fun setLike(token: String, uid: String, trackId: String, like: Boolean): Boolean {
         val action = if (like) "add-multiple" else "remove"
         postFormJson("$baseUrl/users/$uid/likes/tracks/$action", token, mapOf("track-ids" to trackId))
