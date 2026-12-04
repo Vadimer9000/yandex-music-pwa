@@ -1159,15 +1159,16 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                 }
             }
             val chipScroll = rememberScrollState()
+            val chipFadeColor = BgDark
             Row(Modifier.fillMaxWidth().drawWithContent {
                 drawContent()
                 val edge = 18.dp.toPx().coerceAtMost(size.width / 4f)
                 if (chipScroll.value > 0) drawRect(
-                    brush = Brush.horizontalGradient(listOf(BgDark, Color.Transparent), startX = 0f, endX = edge),
+                    brush = Brush.horizontalGradient(listOf(chipFadeColor, Color.Transparent), startX = 0f, endX = edge),
                     topLeft = androidx.compose.ui.geometry.Offset.Zero,
                     size = androidx.compose.ui.geometry.Size(edge, size.height))
                 if (chipScroll.value < chipScroll.maxValue) drawRect(
-                    brush = Brush.horizontalGradient(listOf(Color.Transparent, BgDark),
+                    brush = Brush.horizontalGradient(listOf(Color.Transparent, chipFadeColor),
                         startX = size.width - edge, endX = size.width),
                     topLeft = androidx.compose.ui.geometry.Offset(size.width - edge, 0f),
                     size = androidx.compose.ui.geometry.Size(edge, size.height))
