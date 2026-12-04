@@ -5,13 +5,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import ru.bezkupyur.app.data.ThemeMode
 import ru.bezkupyur.app.ui.MusicTheme
 import ru.bezkupyur.app.ui.AppScreen
 import ru.bezkupyur.app.ui.PlayerViewModel
@@ -25,6 +29,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -38,6 +43,24 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val dark = when (state.settings.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+                if (Build.VERSION.SDK_INT < 35) {
+                    val barColor = if (dark) android.graphics.Color.rgb(11, 11, 14)
+                    else android.graphics.Color.rgb(245, 245, 247)
+                    window.statusBarColor = barColor
+                    window.navigationBarColor = barColor
+                }
+            }
             MusicTheme(state.settings.themeMode) {
                 AppScreen(state = state, vm = vm)
             }

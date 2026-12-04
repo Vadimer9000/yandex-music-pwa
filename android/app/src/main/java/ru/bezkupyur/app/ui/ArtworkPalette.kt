@@ -6,6 +6,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -18,6 +20,19 @@ import kotlinx.coroutines.withContext
 
 private val artworkColors = LruCache<String, Int>(24)
 internal val NeutralArtwork = Color(0xFF41414D)
+
+/** Keep the artwork tint inside a luminance range that preserves player text contrast. */
+internal fun contrastSafeArtworkColor(color: Color, dark: Boolean): Color {
+    val threshold = if (dark) 0.095f else 0.82f
+    val adjustment = if (dark) Color.Black else Color.White
+    var result = color
+    repeat(12) {
+        val luminance = result.luminance()
+        if ((dark && luminance <= threshold) || (!dark && luminance >= threshold)) return result
+        result = lerp(result, adjustment, 0.18f)
+    }
+    return result
+}
 
 /** Quantized dominant color, sampled at 32px so full-resolution art never blocks the UI. */
 internal fun dominantArtworkColor(bitmap: Bitmap): Int {

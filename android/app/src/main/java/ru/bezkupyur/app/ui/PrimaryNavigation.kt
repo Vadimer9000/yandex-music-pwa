@@ -1,5 +1,7 @@
 package ru.bezkupyur.app.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -74,14 +76,15 @@ internal fun PrimaryNavigation(activeTab: AppTab, onSelect: (AppTab) -> Unit) {
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 destinations.forEach { destination ->
                     val selected = activeTab == destination.tab || (activeTab == AppTab.OFFLINE && destination.tab == AppTab.MY)
+                    val tint = animateColorAsState(if (selected) Ink else Muted, tween(180), label = "navigation tint").value
                     Column(Modifier.weight(1f).heightIn(min = 64.dp)
                         .testTag("nav-${destination.tab.name}")
                         .selectable(selected, role = Role.Tab, onClick = { onSelect(destination.tab) })
                         .padding(horizontal = 4.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(if (selected) destination.filled else destination.outline, null,
-                            Modifier.size(24.dp), tint = if (selected) Ink else Muted)
-                        Text(destination.tab.title, modifier = Modifier.fillMaxWidth().heightIn(min = labelHeight), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = if (selected) Ink else Muted,
+                            Modifier.size(24.dp), tint = tint)
+                        Text(destination.tab.title, modifier = Modifier.fillMaxWidth().heightIn(min = labelHeight), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = tint,
                             style = style, fontSize = labelSize, maxLines = 1, softWrap = false)
                     }
                 }

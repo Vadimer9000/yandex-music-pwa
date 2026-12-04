@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -37,6 +38,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -140,7 +144,9 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         onDismissRequest = { fullPlayer = false },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        AnimatedVisibility(visible = fullPlayer, enter = fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 12 },
+        val visibility = remember { MutableTransitionState(false) }
+        visibility.targetState = fullPlayer
+        AnimatedVisibility(visibleState = visibility, enter = fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 12 },
             exit = fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 10 }) {
             CompositionLocalProvider(LocalContentColor provides Ink) {
                 FullPlayer(state, vm, artworkColor, onClose = { fullPlayer = false })
@@ -904,7 +910,7 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     val track = state.currentTrack ?: return
     var horizontalDrag by remember(track.id) { mutableFloatStateOf(0f) }
     var verticalDrag by remember(track.id) { mutableFloatStateOf(0f) }
-    Surface(color = CardDark, shape = RoundedCornerShape(16.dp),
+    Surface(color = CardDark, shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp,
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth()
             .semantics { contentDescription = "Открыть плеер" }
             .pointerInput(track.id) {
@@ -912,7 +918,8 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     onDragEnd = { if (verticalDrag < -48.dp.toPx()) onOpen(); verticalDrag = 0f },
                     onDragCancel = { verticalDrag = 0f })
             }.clickable(onClick = onOpen)) {
-        Box(Modifier.clip(RoundedCornerShape(16.dp)).background(lerp(CardDark, artworkColor, 0.06f))) {
+        Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Brush.horizontalGradient(
+            listOf(lerp(CardDark, artworkColor, 0.18f), CardDark)))) {
             Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CoverArt(track.coverUrl, Modifier.size(44.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)
@@ -932,13 +939,12 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     }
                 }
                 if (state.account != null) IconButton(onClick = { vm.toggleLike(track) }) {
-                    Icon(if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        if (track.isLiked) "Убрать из избранного" else "Мне нравится",
-                        tint = if (track.isLiked) Accent else Muted, modifier = Modifier.size(20.dp))
+                    PlayerLikeIcon(track.isLiked, if (track.isLiked) "Убрать из избранного" else "Мне нравится",
+                        Modifier.size(20.dp))
                 }
                 IconButton(onClick = vm::togglePlayPause) {
                     if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
-                    else Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Пуск/Пауза")
+                    else PlayerPlayPauseIcon(state.isPlaying, "Пуск/Пауза")
                 }
                 IconButton(onClick = vm::playNext, enabled = state.currentIndex < state.currentQueue.lastIndex) {
                     Icon(Icons.Default.SkipNext, "Следующий")
@@ -980,6 +986,12 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     val downloading = track.id in state.downloadingIds
     val context = LocalContext.current
     val coverScale by animateFloatAsState(if (state.isPlaying) 1f else 0.96f, animationSpec = tween(420, easing = FastOutSlowInEasing), label = "cover-scale")
+    var headerDrag by remember(track.id) { mutableFloatStateOf(0f) }
+    val dragOffset by animateFloatAsState(headerDrag.coerceAtLeast(0f), tween(90), label = "player drag")
+    val darkSurface = BgDark.luminance() < 0.5f
+    val safeArtworkColor = remember(artworkColor, darkSurface) {
+        contrastSafeArtworkColor(artworkColor, darkSurface)
+    }
     if (showLyrics) AlertDialog(onDismissRequest = { showLyrics = false },
         title = { Text("Текст трека") }, text = { Text("Текст пока недоступен для этой записи") },
         confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
@@ -992,13 +1004,12 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
             if (url != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Открыть источник") } },
         dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
-    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(lerp(BgDark, artworkColor, 0.38f), lerp(BgDark, artworkColor, 0.12f), BgDark)))
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationY = dragOffset }.background(Brush.verticalGradient(
+        listOf(lerp(BgDark, safeArtworkColor, 0.38f), lerp(BgDark, safeArtworkColor, 0.12f), BgDark)))
         .statusBarsPadding().navigationBarsPadding()) {
         val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            var headerDrag by remember(track.id) { mutableFloatStateOf(0f) }
             Row(Modifier.fillMaxWidth().pointerInput(track.id) {
                 detectVerticalDragGestures(onVerticalDrag = { change, amount -> change.consume(); headerDrag += amount },
                     onDragEnd = { if (headerDrag > 56.dp.toPx()) onClose(); headerDrag = 0f },
@@ -1074,7 +1085,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     shape = androidx.compose.foundation.shape.CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = MaterialTheme.colorScheme.onPrimary)) {
                     if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    else Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Пауза/Пуск", Modifier.size(36.dp))
+                    else PlayerPlayPauseIcon(state.isPlaying, "Пауза/Пуск", Modifier.size(36.dp))
                 }
                 val canNext = state.currentIndex < state.currentQueue.lastIndex
                 IconButton(onClick = vm::playNext, enabled = canNext, modifier = Modifier.size(48.dp)) {
@@ -1082,8 +1093,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                         tint = Ink.copy(alpha = if (canNext) 1f else 0.35f))
                 }
                 IconButton(onClick = { vm.toggleLike(track) }, enabled = state.account != null) {
-                    Icon(if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        "Мне нравится", tint = if (track.isLiked) Accent else Muted)
+                    PlayerLikeIcon(track.isLiked, "Мне нравится")
                 }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1139,6 +1149,29 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     }
                 }
         }
+    }
+}
+
+@Composable
+private fun PlayerPlayPauseIcon(isPlaying: Boolean, description: String, modifier: Modifier = Modifier) {
+    AnimatedContent(targetState = isPlaying, transitionSpec = {
+        (fadeIn(tween(120)) + scaleIn(initialScale = 0.84f)) togetherWith
+            (fadeOut(tween(80)) + scaleOut(targetScale = 0.84f))
+    }, label = "play-pause") { playing ->
+        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, description, modifier)
+    }
+}
+
+@Composable
+private fun PlayerLikeIcon(liked: Boolean, description: String, modifier: Modifier = Modifier) {
+    val tint by androidx.compose.animation.animateColorAsState(if (liked) Accent else Muted, tween(180), label = "like tint")
+    val scale by animateFloatAsState(if (liked) 1.12f else 1f, tween(180), label = "like scale")
+    AnimatedContent(targetState = liked, transitionSpec = {
+        (fadeIn(tween(100)) + scaleIn(initialScale = 0.8f)) togetherWith
+            (fadeOut(tween(80)) + scaleOut(targetScale = 0.8f))
+    }, label = "favorite") { isLiked ->
+        Icon(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, description,
+            modifier.graphicsLayer { scaleX = scale; scaleY = scale }, tint = tint)
     }
 }
 
