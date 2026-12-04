@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
@@ -153,7 +154,21 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         }
     }
 
-    Scaffold(containerColor = BgDark, snackbarHost = { SnackbarHost(snackbar) }, topBar = {
+    Scaffold(containerColor = BgDark, snackbarHost = {
+        SnackbarHost(snackbar) { data ->
+            Surface(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = CardDark,
+                contentColor = Ink,
+                border = BorderStroke(1.dp, Hairline),
+                shadowElevation = 12.dp
+            ) {
+                Snackbar(data, shape = RoundedCornerShape(16.dp), containerColor = Color.Transparent,
+                    contentColor = Ink, actionColor = Accent, dismissActionContentColor = Muted)
+            }
+        }
+    }, topBar = {
         Row(Modifier.fillMaxWidth().background(BgDark.copy(alpha = 0.96f)).statusBarsPadding()
             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -162,7 +177,8 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             }
             Text(if (settingsOpen) "Настройки" else state.activeTab.title, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f).testTag("screen-title").semantics { heading() })
-            if (!settingsOpen && (state.activeTab == AppTab.UNCENSORED || state.activeTab == AppTab.WAVE)) IconButton(onClick = vm::refreshCatalog, enabled = !state.isRefreshingCatalog) {
+            if (!settingsOpen && (state.activeTab == AppTab.UNCENSORED ||
+                    (state.activeTab == AppTab.WAVE && state.account == null))) IconButton(onClick = vm::refreshCatalog, enabled = !state.isRefreshingCatalog) {
                 if (state.isRefreshingCatalog) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Default.Refresh, "Обновить каталог", tint = Muted)
             }
@@ -376,7 +392,7 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: Color) {
                     Surface(shape = RoundedCornerShape(20.dp), color = Color.Transparent,
                         border = BorderStroke(1.dp, Hairline), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         Column(Modifier.background(Brush.verticalGradient(listOf(
-                            lerp(CardDark, moodColor, 0.22f), CardDark))).padding(20.dp),
+                            lerp(CardDark, moodColor, 0.38f), lerp(CardDark, moodColor, 0.16f), CardDark))).padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
@@ -667,19 +683,20 @@ private fun Collection(state: MainUiState, vm: PlayerViewModel) {
             TrackList(state.likedTracks, state, vm, loading = state.isLoadingLibrary,
                 empty = "Здесь появятся треки с отметкой «Мне нравится»",
                 header = { CollectionHeader("Мне нравится", state.likedTracks.firstOrNull()?.coverUrl,
-                    state.likedTracks, state, vm) { vm.startPlaylistWave() } })
+                    state.likedTracks, state, vm, likedCollection = true) { vm.startPlaylistWave() } })
         }
     }
 }
 
 @Composable
 private fun CollectionHeader(title: String, coverUrl: String?, tracks: List<Track>,
-    state: MainUiState, vm: PlayerViewModel, onWave: () -> Unit) {
-    val color = rememberArtworkColor(coverUrl)
+    state: MainUiState, vm: PlayerViewModel, likedCollection: Boolean = false, onWave: () -> Unit) {
+    val color = if (likedCollection) Color(0xFF9B438A) else rememberArtworkColor(coverUrl)
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
-        listOf(lerp(BgDark, color, 0.28f), BgDark))).padding(16.dp),
+        listOf(lerp(BgDark, color, 0.36f), lerp(BgDark, color, 0.14f), BgDark))).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        CoverArt(coverUrl, Modifier.size(112.dp), radius = 16)
+        if (likedCollection) LikedCoverArt(Modifier.size(112.dp))
+        else CoverArt(coverUrl, Modifier.size(112.dp), radius = 16)
         Text(title, style = MaterialTheme.typography.headlineSmall)
         Text(trackCount(tracks.size), color = Muted, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -696,6 +713,16 @@ private fun CollectionHeader(title: String, coverUrl: String?, tracks: List<Trac
             Icon(Icons.Default.GraphicEq, null, Modifier.size(18.dp))
             Text("Моя волна по плейлисту", Modifier.padding(start = 8.dp))
         }
+    }
+}
+
+@Composable
+private fun LikedCoverArt(modifier: Modifier = Modifier) {
+    Box(modifier.clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(
+        listOf(Color(0xFFE85B83), Color(0xFF9B438A), Color(0xFF4B3A78)))),
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.Favorite, contentDescription = null, tint = Color.White,
+            modifier = Modifier.size(44.dp))
     }
 }
 
@@ -963,7 +990,7 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
             listOf(lerp(CardDark, artworkColor, 0.18f), CardDark)))) {
             Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CoverArt(track.coverUrl, Modifier.size(44.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Column(Modifier.weight(1f).padding(start = 8.dp, end = 4.dp).widthIn(min = 0.dp)) {
                     AnimatedContent(targetState = track, transitionSpec = {
                         (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 5 }) togetherWith
                             (fadeOut(tween(120)) + slideOutHorizontally(tween(120)) { -it / 5 })
@@ -998,8 +1025,9 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
 @Composable
 private fun MiniTrackText(track: Track) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(track.title, maxLines = 1, style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+        Text(track.title, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 300))
         Text(track.artists, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -1038,7 +1066,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
         }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Открыть источник") } },
         dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(lerp(BgDark, safeArtworkColor, 0.38f), lerp(BgDark, safeArtworkColor, 0.12f), BgDark)))
+        listOf(lerp(BgDark, safeArtworkColor, 0.62f), lerp(BgDark, safeArtworkColor, 0.28f), BgDark)))
         .statusBarsPadding().navigationBarsPadding()) {
         val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -1065,21 +1093,15 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                 .graphicsLayer { scaleX = coverScale; scaleY = coverScale }
                 .shadow(24.dp, RoundedCornerShape(20.dp)), radius = 20)
             Spacer(Modifier.height(16.dp))
-            Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.originalYandexTrackId ?: track.id}")
-                    }
-                    runCatching { context.startActivity(Intent.createChooser(send, "Поделиться треком")) }
-                }) {
-                    Icon(Icons.Default.Share, null, Modifier.size(16.dp))
-                    Text("Поделиться", Modifier.padding(start = 8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f).padding(top = 4.dp)) {
+                    Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp), color = Muted,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Box {
-                    IconButton(onClick = { showActions = true }) { Icon(Icons.Default.MoreVert, "Действия с треком") }
+                    IconButton(onClick = { showActions = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
                     DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
                         DropdownMenuItem(text = { Text("Моя волна по треку") }, onClick = { showActions = false; vm.startTrackWave(track) })
                         DropdownMenuItem(text = { Text(if (downloaded) "Удалить офлайн" else "Скачать офлайн") },
@@ -1091,6 +1113,15 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                         DropdownMenuItem(text = { Text("Информация о версии") }, onClick = { showActions = false; showSource = true })
                     }
                 }
+            }
+            Spacer(Modifier.height(4.dp))
+            val shareTrack: () -> Unit = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.originalYandexTrackId ?: track.id}")
+                }
+                runCatching { context.startActivity(Intent.createChooser(send, "Поделиться треком")) }
+                Unit
             }
             Spacer(Modifier.height(12.dp))
             PlaybackScrubber(value = if (scrubbing) position else progress.positionMs.toFloat().coerceIn(0f, progress.durationMs.coerceAtLeast(1).toFloat()),
@@ -1127,17 +1158,43 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     PlayerLikeIcon(track.isLiked, "Мне нравится")
                 }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val chipScroll = rememberScrollState()
+            Row(Modifier.fillMaxWidth().drawWithContent {
+                drawContent()
+                val edge = 18.dp.toPx().coerceAtMost(size.width / 4f)
+                if (chipScroll.value > 0) drawRect(
+                    brush = Brush.horizontalGradient(listOf(BgDark, Color.Transparent), startX = 0f, endX = edge),
+                    topLeft = androidx.compose.ui.geometry.Offset.Zero,
+                    size = androidx.compose.ui.geometry.Size(edge, size.height))
+                if (chipScroll.value < chipScroll.maxValue) drawRect(
+                    brush = Brush.horizontalGradient(listOf(Color.Transparent, BgDark),
+                        startX = size.width - edge, endX = size.width),
+                    topLeft = androidx.compose.ui.geometry.Offset(size.width - edge, 0f),
+                    size = androidx.compose.ui.geometry.Size(edge, size.height))
+            }.horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = state.repeatMode != Player.REPEAT_MODE_OFF, onClick = vm::cycleRepeat,
                     label = { Text(if (state.repeatMode == Player.REPEAT_MODE_ONE) "Повтор · 1" else "Повтор") },
-                    shape = RoundedCornerShape(50))
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(containerColor = Color.White.copy(alpha = 0.035f),
+                        labelColor = Muted, selectedContainerColor = Color.White.copy(alpha = 0.12f), selectedLabelColor = Ink),
+                    border = BorderStroke(1.dp, Hairline))
                 FilterChip(selected = state.shuffleEnabled, onClick = vm::toggleShuffle,
-                    label = { Text("Перемешать") }, shape = RoundedCornerShape(50))
+                    label = { Text("Перемешать") }, shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(containerColor = Color.White.copy(alpha = 0.035f),
+                        labelColor = Muted, selectedContainerColor = Color.White.copy(alpha = 0.12f), selectedLabelColor = Ink),
+                    border = BorderStroke(1.dp, Hairline))
                 AssistChip(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
                     enabled = !downloading, shape = RoundedCornerShape(50),
+                    colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted),
+                    border = BorderStroke(1.dp, Hairline),
                     label = { Text(if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Скачать") })
-                AssistChip(onClick = { showLyrics = true }, label = { Text("Текст") }, shape = RoundedCornerShape(50))
+                AssistChip(onClick = { showLyrics = true }, label = { Text("Текст") }, shape = RoundedCornerShape(50),
+                    colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted),
+                    border = BorderStroke(1.dp, Hairline))
+                AssistChip(onClick = shareTrack, label = { Text("Поделиться") },
+                    leadingIcon = { Icon(Icons.Default.Share, null, Modifier.size(16.dp)) }, shape = RoundedCornerShape(50),
+                    colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted,
+                        leadingIconContentColor = Muted), border = BorderStroke(1.dp, Hairline))
             }
             Spacer(Modifier.height(24.dp))
         }
