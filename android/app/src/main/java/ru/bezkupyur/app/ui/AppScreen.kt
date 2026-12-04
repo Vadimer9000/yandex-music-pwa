@@ -916,10 +916,12 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     Icon(Icons.Default.SkipNext, "Следующий")
                 }
             }
+            val progressTrackColor = Ink
+            val progressColor = Accent
             Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
                 val fraction = if (progress.durationMs > 0) (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) else 0f
-                drawRect(Ink.copy(alpha = 0.12f))
-                drawRect(Accent, size = androidx.compose.ui.geometry.Size(size.width * fraction, size.height))
+                drawRect(progressTrackColor.copy(alpha = 0.12f))
+                drawRect(progressColor, size = androidx.compose.ui.geometry.Size(size.width * fraction, size.height))
             }
         }
     }
@@ -1095,6 +1097,7 @@ private fun CoverArt(url: String?, modifier: Modifier, radius: Int = 8) {
 internal fun PlaybackScrubber(value: Float, onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit, enabled: Boolean, valueRange: ClosedFloatingPointRange<Float>) {
     val foreground = Accent.copy(alpha = if (enabled) 1f else 0.35f)
+    val trackColor = Hairline
     Slider(value = value, onValueChange = onValueChange, onValueChangeFinished = onValueChangeFinished,
         enabled = enabled, valueRange = valueRange,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "Позиция воспроизведения" },
@@ -1103,7 +1106,7 @@ internal fun PlaybackScrubber(value: Float, onValueChange: (Float) -> Unit,
             Canvas(Modifier.fillMaxWidth().height(4.dp)) {
                 val fraction = ((slider.value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val start = androidx.compose.ui.geometry.Offset(0f, center.y)
-                drawLine(Hairline, start, androidx.compose.ui.geometry.Offset(size.width, center.y), size.height, StrokeCap.Round)
+                drawLine(trackColor, start, androidx.compose.ui.geometry.Offset(size.width, center.y), size.height, StrokeCap.Round)
                 drawLine(foreground, start, androidx.compose.ui.geometry.Offset(size.width * fraction, center.y), size.height, StrokeCap.Round)
             }
         })
