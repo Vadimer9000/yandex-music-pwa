@@ -675,7 +675,16 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
                     3 -> state.searchAlbums.isNotEmpty()
                     else -> state.searchResults.isNotEmpty() || state.searchArtists.isNotEmpty() || state.searchAlbums.isNotEmpty()
                 }
-                if (!hasVisibleResults && !state.isLoadingList && state.searchLoadingSections.isEmpty() && state.searchErrors.isEmpty()) item(key = "no-result") {
+                val visibleSections = when (selectedSearchSection) {
+                    1 -> setOf(SearchSection.TRACKS)
+                    2 -> setOf(SearchSection.ARTISTS)
+                    3 -> setOf(SearchSection.ALBUMS)
+                    else -> SearchSection.values().toSet()
+                }
+                val visibleLoading = state.searchLoadingSections.any { it in visibleSections } ||
+                    (state.isLoadingList && state.searchLoadingSections.isEmpty())
+                val visibleError = state.searchErrors.keys.any { it in visibleSections }
+                if (!hasVisibleResults && !visibleLoading && !visibleError) item(key = "no-result") {
                     val message = when {
                         selectedSearchSection == 2 && state.settings.offlineMode -> "Поиск артистов недоступен в офлайн-режиме"
                         selectedSearchSection == 3 && state.settings.offlineMode -> "Поиск альбомов недоступен в офлайн-режиме"
