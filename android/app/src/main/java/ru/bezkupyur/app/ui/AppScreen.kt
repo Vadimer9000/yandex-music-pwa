@@ -1,5 +1,9 @@
 package ru.bezkupyur.app.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.media.audiofx.AudioEffect
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.BorderStroke
@@ -71,13 +75,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import androidx.media3.common.Player
-import android.content.Intent
 import android.net.Uri
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.AppSettings
+import ru.bezkupyur.app.data.AudioQuality
+import ru.bezkupyur.app.data.ThemeMode
+import ru.bezkupyur.app.data.formatCacheLimitMb
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,6 +96,8 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     var fullPlayer by rememberSaveable { mutableStateOf(false) }
     var fullPlayerMounted by rememberSaveable { mutableStateOf(false) }
     var account by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var clearCacheConfirmation by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Track?>(null) }
     var storageManager by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.statusMessage) {
@@ -101,10 +110,11 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             fullPlayerMounted = false
         }
     }
-    BackHandler(state.activeTab == AppTab.UNCENSORED || state.activeTab == AppTab.OFFLINE || (state.activeTab == AppTab.MY && state.selectedPlaylist != null)) {
+    BackHandler(!settingsOpen && (state.activeTab == AppTab.UNCENSORED || state.activeTab == AppTab.OFFLINE || (state.activeTab == AppTab.MY && state.selectedPlaylist != null))) {
         if (state.activeTab == AppTab.MY && state.selectedPlaylist != null) vm.openPlaylist(null)
         else vm.selectTab(if (state.activeTab == AppTab.UNCENSORED) AppTab.WAVE else AppTab.MY)
     }
+    BackHandler(settingsOpen) { settingsOpen = false }
     if (account) AlertDialog(onDismissRequest = { account = false },
         title = { Text(state.account?.displayName ?: "Яндекс ID") },
         text = { Text("Выйти из аккаунта Яндекс Музыки?") },
@@ -115,6 +125,13 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         text = { Text("Загрузки занимают ${formatBytes(state.offlineBytes)}. ${trackCount(state.offlineTracks.size)}.") },
         confirmButton = { TextButton(onClick = { storageManager = false; vm.selectTab(AppTab.OFFLINE) }) { Text("Открыть загрузки") } },
         dismissButton = { TextButton(onClick = { storageManager = false }) { Text("Готово") } })
+    if (clearCacheConfirmation) AlertDialog(
+        onDismissRequest = { clearCacheConfirmation = false },
+        title = { Text("Очистить офлайн-память?") },
+        text = { Text("Будут удалены все скачанные треки (${formatMegabytes(state.offlineBytes)}).") },
+        confirmButton = { TextButton(onClick = { clearCacheConfirmation = false; vm.clearOfflineCache() }) { Text("Очистить") } },
+        dismissButton = { TextButton(onClick = { clearCacheConfirmation = false }) { Text("Отмена") } }
+    )
     pendingDelete?.let { track ->
         AlertDialog(onDismissRequest = { pendingDelete = null }, title = { Text("Удалить загрузку?") },
             text = { Text(track.title) },
@@ -128,7 +145,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     ) {
         AnimatedVisibility(visible = fullPlayer, enter = fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 12 },
             exit = fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 10 }) {
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
+            CompositionLocalProvider(LocalContentColor provides Ink) {
                 FullPlayer(state, vm, artworkColor, onClose = { fullPlayer = false })
             }
         }
@@ -141,14 +158,19 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             if (state.activeTab == AppTab.OFFLINE) IconButton(onClick = { vm.selectTab(AppTab.MY) }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад к медиатеке")
             }
-            Text(state.activeTab.title, style = MaterialTheme.typography.headlineLarge,
+            Text(if (settingsOpen) "Настройки" else state.activeTab.title, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f).testTag("screen-title").semantics { heading() })
-            if (state.activeTab == AppTab.UNCENSORED || state.activeTab == AppTab.WAVE) IconButton(onClick = vm::refreshCatalog, enabled = !state.isRefreshingCatalog) {
+            if (!settingsOpen && (state.activeTab == AppTab.UNCENSORED || state.activeTab == AppTab.WAVE)) IconButton(onClick = vm::refreshCatalog, enabled = !state.isRefreshingCatalog) {
                 if (state.isRefreshingCatalog) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Default.Refresh, "Обновить каталог", tint = Muted)
             }
-            if (state.activeTab == AppTab.OFFLINE) IconButton(onClick = { storageManager = true }) {
+            if (!settingsOpen && state.activeTab == AppTab.OFFLINE) IconButton(onClick = { storageManager = true }) {
                 Icon(Icons.Default.Storage, "Управление хранилищем", tint = Muted)
+            }
+            if (settingsOpen) IconButton(onClick = { settingsOpen = false }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Muted)
+            } else IconButton(onClick = { settingsOpen = true }) {
+                Icon(Icons.Default.Settings, "Настройки", tint = Muted)
             }
             IconButton(onClick = { if (state.account == null) vm.openAuthDialog(true) else account = true }) {
                 Icon(Icons.Default.Person, if (state.account == null) "Войти в Яндекс" else "Аккаунт", tint = Ink)
@@ -157,12 +179,16 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     }, bottomBar = {
         Column {
             state.currentTrack?.let { MiniPlayer(state, vm, artworkColor) { fullPlayer = true } }
-            PrimaryNavigation(state.activeTab, vm::selectTab)
+            PrimaryNavigation(state.activeTab) { tab -> settingsOpen = false; vm.selectTab(tab) }
         }
     }) { padding ->
         // Scaffold reserves the measured mini-player + navigation height; lists add breathing room inside it.
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-            pages.SaveableStateProvider(state.activeTab.name) {
+            if (settingsOpen) {
+                SettingsScreen(state, vm, onClearCache = { clearCacheConfirmation = true }, onOpenAccount = {
+                    if (state.account == null) vm.openAuthDialog(true) else account = true
+                })
+            } else pages.SaveableStateProvider(state.activeTab.name) {
                 when (state.activeTab) {
                     AppTab.WAVE -> Home(state, vm, artworkColor)
                     AppTab.SEARCH -> Search(state, vm, catalog = false)
@@ -174,6 +200,159 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         }
     }
 }
+
+@Composable
+private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache: () -> Unit, onOpenAccount: () -> Unit) {
+    val context = LocalContext.current
+    val cacheLimits = AppSettings.cacheLimitsMb
+    val cacheIndex = cacheLimits.indexOf(state.settings.cacheLimitMb).coerceAtLeast(0)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "theme") {
+            SettingsCard {
+                Text("Оформление", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(ThemeMode.SYSTEM to "Системная", ThemeMode.LIGHT to "Светлая", ThemeMode.DARK to "Тёмная").forEach { (mode, label) ->
+                        val selected = state.settings.themeMode == mode
+                        Surface(
+                            onClick = { vm.updateSettings(state.settings.copy(themeMode = mode)) },
+                            modifier = Modifier.weight(1f).heightIn(min = 64.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else Hairline)
+                        ) {
+                            Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center) {
+                                Text(if (selected) "✓" else "○", color = if (selected) MaterialTheme.colorScheme.primary else Muted)
+                                Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "offline") {
+            SettingsCard {
+                Text("Офлайн и кэш", style = MaterialTheme.typography.titleMedium)
+                SettingsSwitchRow("Офлайн-режим", state.settings.offlineMode) {
+                    vm.updateSettings(state.settings.copy(offlineMode = it))
+                }
+                SettingsSwitchRow("Автоскачивание", state.settings.autoDownload) {
+                    vm.updateSettings(state.settings.copy(autoDownload = it))
+                }
+                Text("Лимит кэша · ${formatCacheLimitMb(state.settings.cacheLimitMb)}", color = Muted,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                Slider(
+                    value = cacheIndex.toFloat(),
+                    onValueChange = { value -> vm.updateSettings(state.settings.copy(cacheLimitMb = cacheLimits[value.toInt().coerceIn(cacheLimits.indices)])) },
+                    valueRange = 0f..(cacheLimits.lastIndex.toFloat()), steps = cacheLimits.size - 2
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("500 МБ", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Text("Без ограничений", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(onClick = onClearCache, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Icon(Icons.Default.DeleteSweep, null)
+                    Text("Очистить память (${formatMegabytes(state.offlineBytes)})", Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+        item(key = "sound") {
+            SettingsCard {
+                Text("Звук", style = MaterialTheme.typography.titleMedium)
+                var qualityMenu by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().clickable { qualityMenu = true }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Качество звука")
+                        Text(qualityTitle(state.settings.audioQuality), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(Icons.Default.ExpandMore, "Выбрать качество", tint = Muted)
+                    DropdownMenu(expanded = qualityMenu, onDismissRequest = { qualityMenu = false }) {
+                        AudioQuality.values().forEach { quality ->
+                            DropdownMenuItem(text = { Text(qualityTitle(quality)) }, onClick = {
+                                vm.updateSettings(state.settings.copy(audioQuality = quality)); qualityMenu = false
+                            })
+                        }
+                    }
+                }
+                SettingsActionRow("Эквалайзер", "Открыть системный эквалайзер") {
+                    val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                        putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                    }
+                    try { context.startActivity(intent) }
+                    catch (_: ActivityNotFoundException) { Toast.makeText(context, "Эквалайзер не найден", Toast.LENGTH_SHORT).show() }
+                }
+                SettingsSwitchRow("Автозапуск Bluetooth", state.settings.autoPlayBluetooth) {
+                    vm.updateSettings(state.settings.copy(autoPlayBluetooth = it))
+                }
+                SettingsSwitchRow("Встряхивание для Волны", state.settings.shakeForWave) {
+                    vm.updateSettings(state.settings.copy(shakeForWave = it))
+                }
+            }
+        }
+        item(key = "uncensored") {
+            SettingsCard {
+                Text("Без купюр", style = MaterialTheme.typography.titleMedium)
+                SettingsSwitchRow("Автозамена треков", state.settings.autoReplaceUncensored) {
+                    vm.updateSettings(state.settings.copy(autoReplaceUncensored = it))
+                }
+                SettingsActionRow("Обновить базы каталога", "${state.uncensoredSourceCount} источников") { vm.refreshCatalog() }
+            }
+        }
+        item(key = "account") {
+            SettingsCard {
+                Text("Аккаунт Яндекс ID", style = MaterialTheme.typography.titleMedium)
+                SettingsActionRow(
+                    state.account?.displayName ?: "Войти в Яндекс ID",
+                    state.account?.login?.takeIf(String::isNotBlank) ?: "Синхронизация и персональная Волна"
+                ) { onOpenAccount() }
+                Text("Версия 2.1.0", Modifier.fillMaxWidth().padding(top = 8.dp), color = Muted,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(color = CardDark, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, Hairline)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SettingsActionRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        Icon(Icons.Default.ChevronRight, null, tint = Muted)
+    }
+}
+
+private fun qualityTitle(quality: AudioQuality): String = when (quality) {
+    AudioQuality.AUTO -> "Автоматически"
+    AudioQuality.HIGH -> "Высокое · максимум"
+    AudioQuality.OPTIMAL -> "Оптимальное · до 192 кбит/с"
+    AudioQuality.ECONOMY -> "Экономное · до 128 кбит/с"
+}
+
+private fun formatMegabytes(bytes: Long): String =
+    String.format(java.util.Locale.ROOT, "%.1f МБ", bytes.coerceAtLeast(0L) / (1024.0 * 1024.0))
 
 @Composable
 private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: Color) {
@@ -546,7 +725,7 @@ private fun TrackRow(
                     Text("Без купюр", color = Ink, style = MaterialTheme.typography.labelSmall,
                         maxLines = 1, softWrap = false,
                         modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFF6689B8).copy(alpha = 0.18f)).padding(horizontal = 5.dp, vertical = 1.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 5.dp, vertical = 1.dp))
                 }
                 Text(track.artists.ifBlank { "Неизвестный исполнитель" }, color = Muted,
                     modifier = Modifier.weight(1f),
@@ -739,7 +918,7 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
             }
             Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)) {
                 val fraction = if (progress.durationMs > 0) (progress.positionMs.toFloat() / progress.durationMs).coerceIn(0f, 1f) else 0f
-                drawRect(Color.White.copy(alpha = 0.12f))
+                drawRect(Ink.copy(alpha = 0.12f))
                 drawRect(Accent, size = androidx.compose.ui.geometry.Size(size.width * fraction, size.height))
             }
         }
@@ -787,7 +966,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     onDragEnd = { if (headerDrag > 56.dp.toPx()) onClose(); headerDrag = 0f },
                     onDragCancel = { headerDrag = 0f })
             }, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Закрыть плеер", tint = Color.White) }
+                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Закрыть плеер", tint = Ink) }
                 if (track.isUncensored) Surface(color = lerp(CardDark, artworkColor, 0.22f), shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.clickable { showSource = true }) {
                     Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -803,7 +982,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                 .graphicsLayer { scaleX = coverScale; scaleY = coverScale }
                 .shadow(24.dp, RoundedCornerShape(20.dp)), radius = 20)
             Spacer(Modifier.height(24.dp))
-            Text(track.title, Modifier.fillMaxWidth(), color = Color.White, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(12.dp))
             PlaybackScrubber(value = if (scrubbing) position else progress.positionMs.toFloat().coerceIn(0f, progress.durationMs.coerceAtLeast(1).toFloat()),
@@ -818,28 +997,28 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = vm::toggleShuffle) {
-                    Icon(Icons.Default.Shuffle, "Перемешивание", tint = if (state.shuffleEnabled) Color.White else Color.White.copy(alpha = 0.55f))
+                    Icon(Icons.Default.Shuffle, "Перемешивание", tint = if (state.shuffleEnabled) Ink else Ink.copy(alpha = 0.55f))
                 }
                 val canPrevious = state.currentIndex > 0 || progress.positionMs > 0
                 IconButton(onClick = vm::playPrevious, enabled = canPrevious, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.SkipPrevious, "Предыдущий трек", Modifier.size(32.dp),
-                        tint = Color.White.copy(alpha = if (canPrevious) 1f else 0.35f))
+                        tint = Ink.copy(alpha = if (canPrevious) 1f else 0.35f))
                 }
                 FilledIconButton(onClick = vm::togglePlayPause, modifier = Modifier.size(64.dp),
                     shape = androidx.compose.foundation.shape.CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = BgDark)) {
-                    if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(28.dp), color = BgDark, strokeWidth = 2.dp)
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = MaterialTheme.colorScheme.onPrimary)) {
+                    if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                     else Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Пауза/Пуск", Modifier.size(36.dp))
                 }
                 val canNext = state.currentIndex < state.currentQueue.lastIndex
                 IconButton(onClick = vm::playNext, enabled = canNext, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.SkipNext, "Следующий трек", Modifier.size(32.dp),
-                        tint = Color.White.copy(alpha = if (canNext) 1f else 0.35f))
+                        tint = Ink.copy(alpha = if (canNext) 1f else 0.35f))
                 }
                 IconButton(onClick = vm::cycleRepeat) {
                     Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                         when (state.repeatMode) { Player.REPEAT_MODE_ONE -> "Повтор трека"; Player.REPEAT_MODE_ALL -> "Повтор очереди"; else -> "Повтор выключен" },
-                        tint = Color.White.copy(alpha = if (state.repeatMode == Player.REPEAT_MODE_OFF) 0.55f else 1f))
+                        tint = Ink.copy(alpha = if (state.repeatMode == Player.REPEAT_MODE_OFF) 0.55f else 1f))
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -915,7 +1094,7 @@ private fun CoverArt(url: String?, modifier: Modifier, radius: Int = 8) {
 @Composable
 internal fun PlaybackScrubber(value: Float, onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit, enabled: Boolean, valueRange: ClosedFloatingPointRange<Float>) {
-    val foreground = Color.White.copy(alpha = if (enabled) 1f else 0.35f)
+    val foreground = Accent.copy(alpha = if (enabled) 1f else 0.35f)
     Slider(value = value, onValueChange = onValueChange, onValueChangeFinished = onValueChangeFinished,
         enabled = enabled, valueRange = valueRange,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "Позиция воспроизведения" },
@@ -924,7 +1103,7 @@ internal fun PlaybackScrubber(value: Float, onValueChange: (Float) -> Unit,
             Canvas(Modifier.fillMaxWidth().height(4.dp)) {
                 val fraction = ((slider.value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)).coerceIn(0f, 1f)
                 val start = androidx.compose.ui.geometry.Offset(0f, center.y)
-                drawLine(Color.White.copy(alpha = 0.22f), start, androidx.compose.ui.geometry.Offset(size.width, center.y), size.height, StrokeCap.Round)
+                drawLine(Hairline, start, androidx.compose.ui.geometry.Offset(size.width, center.y), size.height, StrokeCap.Round)
                 drawLine(foreground, start, androidx.compose.ui.geometry.Offset(size.width * fraction, center.y), size.height, StrokeCap.Round)
             }
         })

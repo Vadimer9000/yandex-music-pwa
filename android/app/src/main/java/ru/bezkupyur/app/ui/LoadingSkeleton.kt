@@ -20,7 +20,7 @@ internal fun ShimmerBlock(modifier: Modifier = Modifier) {
     val phase = transition.animateFloat(-1f, 2f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "shimmer").value
     val distance = with(LocalDensity.current) { 320.dp.toPx() }
     Box(modifier.clip(RoundedCornerShape(8.dp)).background(Brush.linearGradient(
-        listOf(RaisedDark, androidx.compose.ui.graphics.Color(0xFF303038), RaisedDark),
+        listOf(RaisedDark, androidx.compose.ui.graphics.lerp(RaisedDark, androidx.compose.material3.MaterialTheme.colorScheme.onSurface, 0.12f), RaisedDark),
         start = Offset(phase * distance, 0f), end = Offset((phase + 1f) * distance, distance))))
 }
 

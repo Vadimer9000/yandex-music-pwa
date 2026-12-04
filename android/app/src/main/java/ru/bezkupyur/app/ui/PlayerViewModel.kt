@@ -14,6 +14,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,6 +40,8 @@ import ru.bezkupyur.app.player.toTrack
 import ru.bezkupyur.app.player.WAVE_QUEUE
 import ru.bezkupyur.app.data.DurationCache
 import ru.bezkupyur.app.data.AuthenticationExpiredException
+import ru.bezkupyur.app.data.AppSettings
+import ru.bezkupyur.app.data.SettingsStore
 
 enum class AppTab { WAVE, MY, SEARCH, UNCENSORED, OFFLINE }
 
@@ -76,6 +79,7 @@ data class MainUiState(
     val durationMs: Long = 0L,
     val statusMessage: String? = null,
     val downloadingIds: Set<String> = emptySet(),
+    val settings: AppSettings = AppSettings(),
     val isLoadingWave: Boolean = false,
     val isLoadingLibrary: Boolean = false,
     val isLoadingList: Boolean = false
@@ -90,10 +94,11 @@ class PlayerViewModel @JvmOverloads constructor(
     private var catalogSearchJob: Job? = null
     private var metadataJob: Job? = null
     private val authStore = AuthStore(application)
+    private val settingsStore = SettingsStore(application)
     private val catalog = UncensoredCatalog(application, api.client)
     private val offlineStore = OfflineStore(application, api.client)
 
-    private val _state = MutableStateFlow(MainUiState())
+    private val _state = MutableStateFlow(MainUiState(settings = settingsStore.settings))
     val state: StateFlow<MainUiState> = _state.asStateFlow()
     private val _progress = MutableStateFlow(PlaybackProgress())
     val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
@@ -108,6 +113,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var waveJob: Job? = null
     private var authJob: Job? = null
     private var catalogJob: Job? = null
+    private val downloadJobs = mutableSetOf<Job>()
     private val likingIds = HashSet<String>()
     private var downloadedIds: Set<String> = emptySet()
     private var sharedJob: Job? = null
@@ -116,6 +122,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var playedSeconds = 0.0
     private var lastTick = android.os.SystemClock.elapsedRealtime()
     private fun feedback(type: String, track: Track? = null, seconds: Double = 0.0, station: WaveStation = _state.value.waveStation) {
+        if (_state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         viewModelScope.launch {
             cancellableResult { api.sendWaveFeedback(token, station.id, track?.rotorBatchId ?: station.batchId,
@@ -131,6 +138,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
 
     init {
+        api.offlineMode = settingsStore.settings.offlineMode
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
                 catalog.loadFromDisk()
@@ -143,11 +151,11 @@ class PlayerViewModel @JvmOverloads constructor(
                 uncensoredList = if (it.catalogQuery.isBlank()) loaded else it.uncensoredList,
                 offlineTracks = cached.second.map(::decorateTrack)) }
             if (_state.value.catalogQuery.isNotBlank()) filterCatalog(_state.value.catalogQuery)
-            if (autoStart) refreshCatalog()
+            if (autoStart && !_state.value.settings.offlineMode) refreshCatalog()
         }
         if (autoStart) {
             connectMediaController()
-            restoreAccount()
+            if (!_state.value.settings.offlineMode) restoreAccount()
             startProgressTicker()
         }
     }
@@ -246,6 +254,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private fun restoreAccount() {
+        if (_state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         authJob = viewModelScope.launch {
             cancellableResult {
@@ -267,11 +276,70 @@ class PlayerViewModel @JvmOverloads constructor(
 
     }
 
+    fun updateSettings(settings: AppSettings) {
+        val wasOffline = _state.value.settings.offlineMode
+        settingsStore.settings = settings
+        api.offlineMode = settings.offlineMode
+        _state.update { it.copy(settings = settings) }
+        if (!wasOffline && settings.offlineMode) {
+            authJob?.cancel()
+            metadataJob?.cancel()
+            waveJob?.cancel()
+            playlistJob?.cancel()
+            searchJob?.cancel()
+            sharedJob?.cancel()
+            catalogJob?.cancel()
+            playbackJob?.cancel()
+            downloadJobs.toList().forEach { it.cancel() }
+            downloadJobs.clear()
+            _state.update { it.copy(downloadingIds = emptySet()) }
+            val current = _state.value
+            val resumeId = current.currentTrack?.id
+            val resumePositionMs = _progress.value.positionMs
+            mediaController?.stop()
+            resumeId?.let { if (it in downloadedIds) playQueue(current.currentQueue, current.currentIndex, resumePositionMs) }
+        }
+        if (wasOffline && !settings.offlineMode) {
+            viewModelScope.launch {
+                catalogJob?.join()
+                refreshCatalog()
+                if (_state.value.account == null) restoreAccount()
+            }
+        }
+    }
+
+    fun clearOfflineCache() {
+        viewModelScope.launch {
+            val activeDownloads = downloadJobs.toList()
+            activeDownloads.forEach { it.cancel() }
+            activeDownloads.joinAll()
+            mediaController?.pause()
+            val result = cancellableResult { withContext(Dispatchers.IO) { offlineStore.clearOfflineCache() } }
+            val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks() }
+            val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
+            downloadedIds = emptySet()
+            _state.update { state -> state.copy(
+                offlineTracks = offline,
+                offlineBytes = offlineBytes,
+                currentTrack = state.currentTrack?.let(::decorateTrack),
+                statusMessage = if (result.isSuccess) "Офлайн-память очищена" else "Не удалось очистить офлайн-память"
+            ) }
+        }
+    }
+
     fun openAuthDialog(show: Boolean) {
+        if (show && _state.value.settings.offlineMode) {
+            _state.update { it.copy(statusMessage = "Выключите офлайн-режим для входа") }
+            return
+        }
         _state.update { it.copy(showAuthDialog = show) }
     }
 
     fun onTokenReceived(token: String) {
+        if (_state.value.settings.offlineMode) {
+            _state.update { it.copy(statusMessage = "Выключите офлайн-режим для входа") }
+            return
+        }
         val clean = token.trim()
         if (clean.isEmpty()) return
         if (authJob?.isActive == true) return
@@ -332,6 +400,10 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun refreshCatalog() {
+        if (_state.value.settings.offlineMode) {
+            _state.update { it.copy(statusMessage = "Выключите офлайн-режим, чтобы обновить каталог") }
+            return
+        }
         if (catalogJob?.isActive == true) return
         catalogJob = viewModelScope.launch {
             _state.update { it.copy(isRefreshingCatalog = true) }
@@ -359,6 +431,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private fun hydrateCatalogMetadata() {
+        if (_state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         if (metadataJob?.isActive == true) return
         val missing = catalog.allTracks().filter { it.durationMs <= 0 || it.coverUrl == null || it.title.startsWith("Трек ") }
@@ -403,6 +476,7 @@ class PlayerViewModel @JvmOverloads constructor(
         loadWave(settings = settings)
     }
     fun loadWave(append: Boolean = false, start: Boolean = false, settings: WaveSettings? = null) {
+        if (_state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         if (waveJob?.isActive == true) return
         val station = _state.value.waveStation
@@ -463,6 +537,7 @@ class PlayerViewModel @JvmOverloads constructor(
             _state.update { it.copy(selectedPlaylist = null, playlistTracks = emptyList(), isLoadingLibrary = false) }
             return
         }
+        if (_state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         playlistJob = viewModelScope.launch {
             _state.update { it.copy(selectedPlaylist = playlist, playlistTracks = emptyList(), isLoadingLibrary = true) }
@@ -491,7 +566,7 @@ class PlayerViewModel @JvmOverloads constructor(
             val directId = extractYandexTrackId(q)
             val localMatches = withContext(Dispatchers.Default) { localSearch(q) }.map { decorateTrack(it) }
             _state.update { it.copy(searchResults = localMatches, isLoadingList = token != null) }
-            val remoteMatches = if (token != null) {
+            val remoteMatches = if (token != null && !_state.value.settings.offlineMode) {
                 cancellableResult {
                     if (directId != null) {
                         api.getTracksByIds(token, listOf(directId), likedIds)
@@ -517,7 +592,7 @@ class PlayerViewModel @JvmOverloads constructor(
         sharedJob?.cancel()
         sharedJob = viewModelScope.launch {
             val token = authStore.token
-            val trackFromApi = if (token != null) {
+            val trackFromApi = if (token != null && !_state.value.settings.offlineMode) {
                 cancellableResult { api.getTracksByIds(token, listOf(id), likedIds).firstOrNull() }.getOrNull()
             } else null
             val track = decorateTrack(trackFromApi ?: catalog.get(id) ?: Track(id = id, title = "Трек $id", artists = ""))
@@ -535,25 +610,35 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun playQueue(queue: List<Track>, index: Int) {
+    fun playQueue(queue: List<Track>, index: Int, startPositionMs: Long = 0L) {
         if (index !in queue.indices) return
         playbackJob?.cancel()
-        val selected = decorateTrack(queue[index])
+        val selectedSource = queue[index]
+        val offlineMode = _state.value.settings.offlineMode
+        val playableQueue = if (offlineMode) queue.filter { offlineStore.isDownloaded(it.id) } else queue
+        val playableIndex = playableQueue.indexOfFirst { it.id == selectedSource.id }
+        if (playableIndex < 0) {
+            _state.update { it.copy(statusMessage = "В офлайн-режиме доступны только сохранённые треки") }
+            return
+        }
+        val selected = decorateTrack(playableQueue[playableIndex])
         val wave = queue === _state.value.waveTracks
         if (wave) feedback("radioStarted")
-        _progress.value = PlaybackProgress(0, selected.durationMs)
-        _state.update { it.copy(currentQueue = queue, currentIndex = index, currentTrack = selected,
-            isLoadingTrack = true, positionMs = 0, durationMs = selected.durationMs) }
+        val startPosition = startPositionMs.coerceAtLeast(0L)
+        _progress.value = PlaybackProgress(startPosition, selected.durationMs)
+        _state.update { it.copy(currentQueue = playableQueue, currentIndex = playableIndex, currentTrack = selected,
+            isLoadingTrack = true, positionMs = startPosition, durationMs = selected.durationMs) }
         playbackJob = viewModelScope.launch {
             cancellableResult {
-                check(selected.isDownloaded || selected.uncensoredUrls.isNotEmpty() || authStore.token != null) {
+                check(selected.isDownloaded || (!offlineMode && (selected.uncensoredUrls.isNotEmpty() || authStore.token != null))) {
                     "Трек недоступен. Войдите в Яндекс ID или выберите трек из базы «Без купюр»"
                 }
                 val ctrl = withTimeoutOrNull(10_000) { controllerReady.await() }
                     ?: error("Плеер не ответил. Попробуйте снова")
-                ctrl.setMediaItems(queue.map { it.toMediaItem(wave) }, index, 0L)
+                ctrl.setMediaItems(playableQueue.map { it.toMediaItem(wave) }, playableIndex, startPosition)
                 ctrl.prepare()
                 ctrl.play()
+                if (!offlineMode && _state.value.settings.autoDownload) downloadTrack(selected, automatic = true)
             }.onFailure { error -> _state.update { it.copy(isLoadingTrack = false, statusMessage = error.message) } }
         }
     }
@@ -610,8 +695,8 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun togglePlayPause() {
         val ctrl = mediaController ?: return
-        if (ctrl.playerError != null) {
-            playQueue(_state.value.currentQueue, _state.value.currentIndex)
+        if (ctrl.playerError != null || ctrl.playbackState == Player.STATE_IDLE) {
+            playQueue(_state.value.currentQueue, _state.value.currentIndex, _progress.value.positionMs)
         } else if (ctrl.playWhenReady) ctrl.pause() else {
             if (ctrl.playbackState == Player.STATE_ENDED) ctrl.seekToDefaultPosition()
             ctrl.play()
@@ -655,37 +740,45 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun downloadTrack(track: Track) {
+    fun downloadTrack(track: Track, automatic: Boolean = false) {
+        if (_state.value.settings.offlineMode) return
+        val cacheLimit = _state.value.settings.cacheLimitMb
+        if (automatic && cacheLimit > 0 && _state.value.offlineBytes >= cacheLimit * 1024L * 1024L) return
         if (track.id in _state.value.downloadingIds || track.id in downloadedIds) return
         _state.update { it.copy(downloadingIds = it.downloadingIds + track.id) }
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             _state.update { it.copy(statusMessage = "Скачивание: ${track.title}...") }
-            cancellableResult {
-                val url = if (offlineStore.isDownloaded(track.id)) null else resolvePlayableUrl(track)
-                    ?: throw IllegalStateException("Нет доступного источника аудио")
-                offlineStore.downloadTrack(durations.enrich(track), url)
-                val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks().map(durations::enrich) }
-                val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
-                downloadedIds = offline.map { it.id }.toSet()
-                _state.update { state ->
-                    state.copy(
-                        offlineTracks = offline,
-                        offlineBytes = offlineBytes,
-                        catalogTracks = state.catalogTracks.map(::decorateTrack),
-                        uncensoredList = state.uncensoredList.map(::decorateTrack),
-                        waveTracks = state.waveTracks.map(::decorateTrack),
-                        likedTracks = state.likedTracks.map(::decorateTrack),
-                        playlistTracks = state.playlistTracks.map(::decorateTrack),
-                        searchResults = state.searchResults.map(::decorateTrack),
-                        currentTrack = state.currentTrack?.let(::decorateTrack),
-                        statusMessage = "Сохранено офлайн: ${track.title}"
-                    )
+            try {
+                cancellableResult {
+                    val url = if (offlineStore.isDownloaded(track.id)) null else resolvePlayableUrl(track)
+                        ?: throw IllegalStateException("Нет доступного источника аудио")
+                    offlineStore.downloadTrack(durations.enrich(track), url)
+                    val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks().map(durations::enrich) }
+                    val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
+                    downloadedIds = offline.map { it.id }.toSet()
+                    _state.update { state ->
+                        state.copy(
+                            offlineTracks = offline,
+                            offlineBytes = offlineBytes,
+                            catalogTracks = state.catalogTracks.map(::decorateTrack),
+                            uncensoredList = state.uncensoredList.map(::decorateTrack),
+                            waveTracks = state.waveTracks.map(::decorateTrack),
+                            likedTracks = state.likedTracks.map(::decorateTrack),
+                            playlistTracks = state.playlistTracks.map(::decorateTrack),
+                            searchResults = state.searchResults.map(::decorateTrack),
+                            currentTrack = state.currentTrack?.let(::decorateTrack),
+                            statusMessage = "Сохранено офлайн: ${track.title}"
+                        )
+                    }
+                }.onFailure { e ->
+                    _state.update { it.copy(statusMessage = "Не удалось сохранить трек. Проверьте сеть и свободное место") }
                 }
-            }.onFailure { e ->
-                _state.update { it.copy(statusMessage = "Не удалось сохранить трек. Проверьте сеть и свободное место") }
+            } finally {
+                _state.update { it.copy(downloadingIds = it.downloadingIds - track.id) }
             }
-            _state.update { it.copy(downloadingIds = it.downloadingIds - track.id) }
         }
+        downloadJobs += job
+        job.invokeOnCompletion { downloadJobs -= job }
     }
 
     fun deleteOffline(trackId: String) {
@@ -709,13 +802,17 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private suspend fun resolvePlayableUrl(track: Track): String? {
+        val settings = _state.value.settings
+        if (settings.offlineMode) return null
         val enriched = decorateTrack(track)
-        if (enriched.isUncensored && enriched.uncensoredUrls.isNotEmpty()) {
+        if (settings.autoReplaceUncensored && enriched.isUncensored && enriched.uncensoredUrls.isNotEmpty()) {
             val working = catalog.findWorkingAudioUrl(enriched.uncensoredUrls)
             if (working != null) return working
         }
         val token = authStore.token ?: return null
-        return cancellableResult { api.resolveYandexAudioUrl(token, track.id) }.getOrNull()
+        return cancellableResult {
+            api.resolveYandexAudioUrl(token, track.originalYandexTrackId ?: track.id, settings.audioQuality)
+        }.getOrNull()
     }
 
     private fun decorateTrack(track: Track): Track {

@@ -22,6 +22,9 @@ class YandexMusicApi(
         .build(),
     private val baseUrl: String = "https://api.music.yandex.net"
 ) {
+    @Volatile
+    var offlineMode: Boolean = false
+
     companion object {
         private const val SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
         const val OAUTH_URL =
@@ -39,7 +42,12 @@ class YandexMusicApi(
         return builder
     }
 
+    private fun checkNetworkAllowed() {
+        check(!offlineMode) { "Офлайн-режим включён: сетевой запрос заблокирован" }
+    }
+
     private suspend fun getJson(url: String, token: String?): JSONObject = withContext(Dispatchers.IO) {
+        checkNetworkAllowed()
         val req = requestBuilder(url, token).get().build()
         client.newCall(req).readResponse { resp ->
             val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
@@ -53,6 +61,7 @@ class YandexMusicApi(
 
     private suspend fun postFormJson(url: String, token: String, params: Map<String, String>): JSONObject =
         withContext(Dispatchers.IO) {
+            checkNetworkAllowed()
             val form = FormBody.Builder().apply {
                 for ((k, v) in params) add(k, v)
             }.build()
@@ -99,6 +108,7 @@ class YandexMusicApi(
         val url = "$baseUrl/rotor/station/$station/feedback".toHttpUrl()
             .newBuilder().apply { batchId?.let { addQueryParameter("batch-id", it) } }.build()
         withContext(Dispatchers.IO) {
+            checkNetworkAllowed()
             val request = requestBuilder(url.toString(), token).post(payload.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).readResponse { response ->
                 if (response.code == 401 || response.code == 403) throw AuthenticationExpiredException()
@@ -110,6 +120,7 @@ class YandexMusicApi(
     suspend fun setWaveSettings(token: String, station: String, settings: WaveSettings) {
         val body = WaveRotor.settingsJson(settings).toRequestBody("application/json; charset=utf-8".toMediaType())
         withContext(Dispatchers.IO) {
+            checkNetworkAllowed()
             val request = requestBuilder("$baseUrl/rotor/station/$station/settings2", token).post(body).build()
             client.newCall(request).readResponse { response ->
                 val responseBody = response.body?.string() ?: throw IllegalStateException("Пустой ответ API")
@@ -206,22 +217,23 @@ class YandexMusicApi(
         return true
     }
 
-    suspend fun resolveYandexAudioUrl(token: String, trackId: String): String {
+    suspend fun resolveYandexAudioUrl(
+        token: String,
+        trackId: String,
+        quality: AudioQuality = AudioQuality.AUTO
+    ): String {
         val infoArr = getJson("$baseUrl/tracks/$trackId/download-info", token).optJSONArray("result")
             ?: throw IllegalStateException("Нет потоков для трека $trackId")
-        var bestUrl: String? = null
-        var bestBitrate = -1
-        for (i in 0 until infoArr.length()) {
-            val item = infoArr.optJSONObject(i) ?: continue
-            val codec = item.optString("codec")
-            val bitrate = item.optInt("bitrateInKbps", 0)
+        val streams = (0 until infoArr.length()).mapNotNull { i ->
+            val item = infoArr.optJSONObject(i) ?: return@mapNotNull null
             val url = item.optString("downloadInfoUrl")
-            if (url.startsWith("https://") && codec == "mp3" && bitrate >= bestBitrate) {
-                bestBitrate = bitrate
-                bestUrl = url
-            }
+            val bitrate = item.optInt("bitrateInKbps", 0)
+            if (item.optString("codec") != "mp3" || !url.startsWith("https://") || bitrate <= 0) null
+            else bitrate to url
         }
-        val downloadInfoUrl = bestUrl ?: throw IllegalStateException("Поток mp3 не найден")
+        val selectedBitrate = chooseBitrate(quality, streams.map { it.first })
+        val downloadInfoUrl = streams.firstOrNull { it.first == selectedBitrate }?.second
+            ?: throw IllegalStateException("Поток mp3 не найден")
         val sep = if ('?' in downloadInfoUrl) "&" else "?"
         val xmlJson = getJson("${downloadInfoUrl}${sep}format=json", token)
         val host = xmlJson.getString("host")

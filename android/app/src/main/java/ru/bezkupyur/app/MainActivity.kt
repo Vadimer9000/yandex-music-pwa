@@ -37,8 +37,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleShareIntent(intent)
 
         setContent {
-            MusicTheme {
-                val state by vm.state.collectAsStateWithLifecycle()
+            val state by vm.state.collectAsStateWithLifecycle()
+            MusicTheme(state.settings.themeMode) {
                 AppScreen(state = state, vm = vm)
             }
         }

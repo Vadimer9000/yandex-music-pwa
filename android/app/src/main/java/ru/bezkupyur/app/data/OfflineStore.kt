@@ -133,6 +133,12 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
         writeIndex(getDownloadedTracks().filterNot { it.id == trackId })
     }
 
+    fun clearOfflineCache() = synchronized(lock) {
+        val filesDeleted = dir.listFiles()?.all { !it.isFile || it.delete() } ?: true
+        check(filesDeleted) { "Не удалось удалить все загрузки" }
+        indexFile.delete()
+    }
+
     private fun writeIndex(tracks: List<Track>) {
         val arr = JSONArray()
         for (t in tracks) {

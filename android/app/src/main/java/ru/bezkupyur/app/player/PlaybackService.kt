@@ -30,6 +30,7 @@ class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var tracks: Map<String, Track> = emptyMap()
     private lateinit var auth: AuthStore
+    private lateinit var settingsStore: SettingsStore
     private lateinit var api: YandexMusicApi
     private lateinit var catalog: UncensoredCatalog
     private lateinit var offline: OfflineStore
@@ -38,7 +39,9 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         auth = AuthStore(this)
+        settingsStore = SettingsStore(this)
         api = YandexMusicApi()
+        api.offlineMode = settingsStore.settings.offlineMode
         catalog = UncensoredCatalog(this, api.client)
         offline = OfflineStore(this, api.client)
         durations = DurationCache(this)
@@ -50,13 +53,25 @@ class PlaybackService : MediaSessionService() {
                 val uri = runBlocking(scope.coroutineContext + Dispatchers.IO) {
                     withTimeout(30_000) {
                         val uid = auth.uid
-                        if (offline.isDownloaded(id)) Uri.fromFile(offline.trackFile(id)) else audioUris.get(id, uid) ?: run {
+                        val settings = settingsStore.settings
+                        api.offlineMode = settings.offlineMode
+                        if (offline.isDownloaded(id)) Uri.fromFile(offline.trackFile(id))
+                        else if (settings.offlineMode) throw IOException("Трек не сохранён для офлайн-прослушивания")
+                        else audioUris.get(id, uid, "${settings.autoReplaceUncensored}:${settings.audioQuality}") ?: run {
                             val track = tracks[id] ?: catalog.get(id) ?: throw IOException("Трек не найден")
                             val uncensored = catalog.enrich(track)
-                            val url = catalog.findWorkingAudioUrl(uncensored.uncensoredUrls)
-                                ?: auth.token?.let { api.resolveYandexAudioUrl(it, id) }
+                            val localUrl = if (settings.autoReplaceUncensored && uncensored.isUncensored) {
+                                catalog.findWorkingAudioUrl(uncensored.uncensoredUrls)
+                            } else null
+                            val originalId = track.originalYandexTrackId ?: id
+                            val url = localUrl
+                                ?: auth.token?.let { api.resolveYandexAudioUrl(it, originalId, settings.audioQuality) }
                                 ?: throw IOException("Трек недоступен. Войдите в Яндекс ID или выберите другую запись")
-                            Uri.parse(url).also { if (auth.uid == uid) audioUris.put(id, uid, it) }
+                            Uri.parse(url).also {
+                                if (auth.uid == uid) audioUris.put(
+                                    id, uid, it, "${settings.autoReplaceUncensored}:${settings.audioQuality}"
+                                )
+                            }
                         }
                     }
                 }
