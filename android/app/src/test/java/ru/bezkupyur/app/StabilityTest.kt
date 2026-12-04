@@ -108,6 +108,23 @@ class StabilityTest {
         assertEquals("new", vm.state.value.searchQuery)
     }
 
+    @Test fun expandedCatalogSearchParsesArtistArtworkAndPageMetadata() = runBlocking {
+        val api = YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        server.enqueue(MockResponse().setBody("""{"result":{
+            "tracks":{"total":21,"perPage":20,"results":[{"id":"12","title":"Song","artists":[]}]},
+            "artists":{"total":1,"perPage":20,"results":[{"id":"34","name":"Artist",
+              "cover":{"uri":"avatars.yandex.net/%%"}}]},
+            "albums":{"total":1,"perPage":20,"results":[{"id":"56","title":"Record",
+              "artists":[{"id":"34","name":"Artist"}]}]}
+        }}"""))
+        val page = api.searchCatalog("test-token", "query")
+        assertEquals("34", page.artists?.items?.single()?.ref?.id)
+        assertEquals("https://avatars.yandex.net/1000x1000", page.artists?.items?.single()?.coverUrl)
+        assertEquals("56", page.albums?.items?.single()?.ref?.id)
+        assertEquals(listOf("34"), page.albums?.items?.single()?.let { album -> album.artists.map { it.id } })
+        assertTrue(page.tracks?.hasNextPage == true)
+    }
+
     @Test fun clearingSearchCancelsPendingResultsAndSpinner() = runBlocking {
         AuthStore(app).token = "test-token"
         server.enqueue(MockResponse().setBody(result("1", "Old")).setBodyDelay(1, TimeUnit.SECONDS))
@@ -118,6 +135,32 @@ class StabilityTest {
         delay(1200)
         assertTrue(vm.state.value.searchResults.isEmpty())
         assertFalse(vm.state.value.isLoadingList)
+    }
+
+    @Test fun expandedSearchKeepsSuccessfulSectionsWhenAnotherSectionFails() = runBlocking {
+        AuthStore(app).token = "test-token"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.queryParameter("type")) {
+                "all" -> MockResponse().setBody("""{"result":{
+                    "tracks":{"total":1,"perPage":20,"results":[{"id":"12","title":"Song","artists":[]}]},
+                    "albums":{"total":21,"perPage":20,"results":[{"id":"34","title":"Record",
+                      "coverUri":"avatars.yandex.net/%%","year":2024,
+                      "artists":[{"id":"56","name":"Artist"}]}]}
+                }}""")
+                "artist" -> MockResponse().setResponseCode(503).setBody("{}")
+                else -> MockResponse().setResponseCode(404).setBody("{}")
+            }
+        }
+        val vm = model()
+        vm.search("query")
+        withTimeout(5000) { vm.state.first { it.searchErrors.containsKey(SearchSection.ARTISTS) } }
+        val state = vm.state.value
+        assertEquals("12", state.searchResults.single().id)
+        assertEquals("34", state.searchAlbums.single().ref.id)
+        assertEquals("https://avatars.yandex.net/1000x1000", state.searchAlbums.single().coverUrl)
+        assertEquals(listOf("56"), state.searchAlbums.single().artists.map { it.id })
+        assertTrue(SearchSection.ALBUMS in state.searchHasMore)
+        assertTrue(state.searchLoadingSections.isEmpty())
     }
 
     @Test fun unavailableTrackShowsErrorAndQueueBoundsAreSafe() = runBlocking {

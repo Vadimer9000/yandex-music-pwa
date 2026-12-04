@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +32,10 @@ import ru.bezkupyur.app.data.AccountInfo
 import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.OfflineStore
 import ru.bezkupyur.app.data.PlaylistItem
+import ru.bezkupyur.app.data.SearchArtist
+import ru.bezkupyur.app.data.SearchAlbum
+import ru.bezkupyur.app.data.SearchPage
+import ru.bezkupyur.app.data.SearchSection
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.UncensoredCatalog
 import ru.bezkupyur.app.data.YandexMusicApi
@@ -62,6 +67,13 @@ data class MainUiState(
     val playlistTracks: List<Track> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<Track> = emptyList(),
+    val searchArtists: List<SearchArtist> = emptyList(),
+    val searchAlbums: List<SearchAlbum> = emptyList(),
+    val searchLoadingSections: Set<SearchSection> = emptySet(),
+    val searchErrors: Map<SearchSection, String> = emptyMap(),
+    val searchPages: Map<SearchSection, Int> = emptyMap(),
+    val searchTotals: Map<SearchSection, Int?> = emptyMap(),
+    val searchHasMore: Set<SearchSection> = emptySet(),
     val uncensoredList: List<Track> = emptyList(),
     val catalogTracks: List<Track> = emptyList(),
     val catalogQuery: String = "",
@@ -110,6 +122,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val likedIds = HashSet<String>()
     private val controllerReady = CompletableDeferred<MediaController>()
     private var searchJob: Job? = null
+    private val searchMoreJobs = mutableMapOf<SearchSection, Job>()
     private var playbackJob: Job? = null
     private var playlistJob: Job? = null
     private var waveJob: Job? = null
@@ -293,12 +306,14 @@ class PlayerViewModel @JvmOverloads constructor(
             waveJob?.cancel()
             playlistJob?.cancel()
             searchJob?.cancel()
+            searchMoreJobs.values.forEach { it.cancel() }
+            searchMoreJobs.clear()
             sharedJob?.cancel()
             catalogJob?.cancel()
             playbackJob?.cancel()
             downloadJobs.toList().forEach { it.cancel() }
             downloadJobs.clear()
-            _state.update { it.copy(downloadingIds = emptySet()) }
+            _state.update { it.copy(downloadingIds = emptySet(), searchLoadingSections = emptySet(), isLoadingList = false) }
             val current = _state.value
             val resumeId = current.currentTrack?.id
             val resumePositionMs = _progress.value.positionMs
@@ -380,6 +395,8 @@ class PlayerViewModel @JvmOverloads constructor(
         waveJob?.cancel()
         playlistJob?.cancel()
         searchJob?.cancel()
+        searchMoreJobs.values.forEach { it.cancel() }
+        searchMoreJobs.clear()
         playbackJob?.cancel()
         sharedJob?.cancel()
         mediaController?.pause()
@@ -390,6 +407,13 @@ class PlayerViewModel @JvmOverloads constructor(
             it.copy(
                 account = null,
                 searchResults = emptyList(),
+                searchArtists = emptyList(),
+                searchAlbums = emptyList(),
+                searchLoadingSections = emptySet(),
+                searchErrors = emptyMap(),
+                searchPages = emptyMap(),
+                searchTotals = emptyMap(),
+                searchHasMore = emptySet(),
                 isLoadingList = false,
                 isLoadingWave = false,
                 isLoadingLibrary = false,
@@ -567,33 +591,147 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun search(query: String) {
         searchJob?.cancel()
-        _state.update { it.copy(searchQuery = query) }
+        searchMoreJobs.values.forEach { it.cancel() }
+        searchMoreJobs.clear()
         val q = query.trim()
         if (q.isEmpty()) {
-            _state.update { it.copy(searchResults = emptyList(), isLoadingList = false) }
+            _state.update { it.copy(searchQuery = query, searchResults = emptyList(), searchArtists = emptyList(),
+                searchAlbums = emptyList(), searchLoadingSections = emptySet(), searchErrors = emptyMap(),
+                searchPages = emptyMap(), searchTotals = emptyMap(), searchHasMore = emptySet(), isLoadingList = false) }
             return
         }
+        val directId = extractYandexTrackId(q)
+        val token = authStore.token.takeUnless { _state.value.settings.offlineMode }
+        val loadingSections = if (token == null) emptySet() else if (directId != null) setOf(SearchSection.TRACKS)
+            else SearchSection.values().toSet()
+        _state.update { it.copy(searchQuery = query, searchResults = emptyList(), searchArtists = emptyList(),
+            searchAlbums = emptyList(), searchLoadingSections = loadingSections, searchErrors = emptyMap(),
+            searchPages = emptyMap(), searchTotals = emptyMap(), searchHasMore = emptySet(),
+            isLoadingList = true) }
         searchJob = viewModelScope.launch {
-            _state.update { it.copy(isLoadingList = true) }
             delay(300)
-            val token = authStore.token
-            val directId = extractYandexTrackId(q)
             val localMatches = withContext(Dispatchers.Default) { localSearch(q) }.map { decorateTrack(it) }
-            _state.update { it.copy(searchResults = localMatches, isLoadingList = token != null) }
-            val remoteMatches = if (token != null && !_state.value.settings.offlineMode) {
-                cancellableResult {
-                    if (directId != null) {
-                        api.getTracksByIds(token, listOf(directId), likedIds)
-                    } else {
-                        api.searchTracks(token, q, likedIds)
-                    }
-                }.onFailure { reportError(it, "Поиск в Яндекс Музыке недоступен") }
-                    .getOrDefault(emptyList()).map { decorateTrack(it) }
-            } else {
-                emptyList()
+            _state.update { state ->
+                if (state.searchQuery.trim() == q) state.copy(searchResults = localMatches,
+                    isLoadingList = token != null && state.searchLoadingSections.isNotEmpty()) else state
             }
-            val combined = (remoteMatches + localMatches).distinctBy { it.id }
-            _state.update { it.copy(searchResults = combined, isLoadingList = false) }
+            if (token == null) return@launch
+            if (directId != null) {
+                cancellableResult { api.getTracksByIds(token, listOf(directId), likedIds) }
+                    .onSuccess { tracks ->
+                        completeTrackSearch(q, localMatches,
+                            SearchPage(tracks.map(::decorateTrack), 0, total = tracks.size))
+                    }
+                    .onFailure { error -> failSearch(q, SearchSection.TRACKS, error) }
+                return@launch
+            }
+
+            val allPage = cancellableResult { api.searchCatalog(token, q) }.getOrNull()
+            allPage?.tracks?.let { completeTrackSearch(q, localMatches, it.copy(items = it.items.map(::decorateTrack))) }
+            allPage?.artists?.let { completeArtistSearch(q, it) }
+            allPage?.albums?.let { completeAlbumSearch(q, it) }
+            val missingSections = SearchSection.values().filter { section ->
+                when (section) {
+                    SearchSection.TRACKS -> allPage?.tracks == null
+                    SearchSection.ARTISTS -> allPage?.artists == null
+                    SearchSection.ALBUMS -> allPage?.albums == null
+                }
+            }
+            coroutineScope {
+                missingSections.forEach { section ->
+                    launch {
+                        when (section) {
+                            SearchSection.TRACKS -> cancellableResult {
+                                api.searchTracksPage(token, q, 0, likedIds)
+                            }.onSuccess { page ->
+                                completeTrackSearch(q, localMatches, page.copy(items = page.items.map(::decorateTrack)))
+                            }.onFailure { failSearch(q, section, it) }
+                            SearchSection.ARTISTS -> cancellableResult { api.searchArtistsPage(token, q, 0) }
+                                .onSuccess { completeArtistSearch(q, it) }.onFailure { failSearch(q, section, it) }
+                            SearchSection.ALBUMS -> cancellableResult { api.searchAlbumsPage(token, q, 0) }
+                                .onSuccess { completeAlbumSearch(q, it) }.onFailure { failSearch(q, section, it) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadMoreSearch(section: SearchSection) {
+        val current = _state.value
+        if (section !in current.searchHasMore || section in current.searchLoadingSections || searchMoreJobs[section]?.isActive == true) return
+        val query = current.searchQuery.trim()
+        val token = authStore.token?.takeUnless { current.settings.offlineMode } ?: return
+        if (query.isBlank() || extractYandexTrackId(query) != null) return
+        val page = (current.searchPages[section] ?: 0) + 1
+        searchMoreJobs[section] = viewModelScope.launch {
+            _state.update { it.copy(searchLoadingSections = it.searchLoadingSections + section, isLoadingList = true) }
+            when (section) {
+                SearchSection.TRACKS -> cancellableResult { api.searchTracksPage(token, query, page, likedIds) }
+                    .onSuccess { result -> completeTrackSearch(query, emptyList(), result.copy(items = result.items.map(::decorateTrack)), append = true) }
+                    .onFailure { failSearch(query, section, it) }
+                SearchSection.ARTISTS -> cancellableResult { api.searchArtistsPage(token, query, page) }
+                    .onSuccess { completeArtistSearch(query, it, append = true) }
+                    .onFailure { failSearch(query, section, it) }
+                SearchSection.ALBUMS -> cancellableResult { api.searchAlbumsPage(token, query, page) }
+                    .onSuccess { completeAlbumSearch(query, it, append = true) }
+                    .onFailure { failSearch(query, section, it) }
+            }
+        }
+    }
+
+    private fun completeTrackSearch(query: String, local: List<Track>, page: SearchPage<Track>, append: Boolean = false) {
+        _state.update { state ->
+            if (state.searchQuery.trim() != query) return@update state
+            val tracks = if (append) state.searchResults + page.items else page.items + local
+            val remaining = state.searchLoadingSections - SearchSection.TRACKS
+            state.copy(searchResults = tracks.distinctBy { it.originalYandexTrackId ?: it.id },
+                searchLoadingSections = remaining, isLoadingList = remaining.isNotEmpty(),
+                searchErrors = state.searchErrors - SearchSection.TRACKS,
+                searchPages = state.searchPages + (SearchSection.TRACKS to page.page),
+                searchTotals = state.searchTotals + (SearchSection.TRACKS to page.total),
+                searchHasMore = if (page.hasNextPage) state.searchHasMore + SearchSection.TRACKS
+                    else state.searchHasMore - SearchSection.TRACKS)
+        }
+    }
+
+    private fun completeArtistSearch(query: String, page: SearchPage<SearchArtist>, append: Boolean = false) {
+        _state.update { state ->
+            if (state.searchQuery.trim() != query) return@update state
+            val artists = if (append) state.searchArtists + page.items else page.items
+            val remaining = state.searchLoadingSections - SearchSection.ARTISTS
+            state.copy(searchArtists = artists.distinctBy { "${it.ref.source}:${it.ref.id}" },
+                searchLoadingSections = remaining, isLoadingList = remaining.isNotEmpty(),
+                searchErrors = state.searchErrors - SearchSection.ARTISTS,
+                searchPages = state.searchPages + (SearchSection.ARTISTS to page.page),
+                searchTotals = state.searchTotals + (SearchSection.ARTISTS to page.total),
+                searchHasMore = if (page.hasNextPage) state.searchHasMore + SearchSection.ARTISTS
+                    else state.searchHasMore - SearchSection.ARTISTS)
+        }
+    }
+
+    private fun completeAlbumSearch(query: String, page: SearchPage<SearchAlbum>, append: Boolean = false) {
+        _state.update { state ->
+            if (state.searchQuery.trim() != query) return@update state
+            val albums = if (append) state.searchAlbums + page.items else page.items
+            val remaining = state.searchLoadingSections - SearchSection.ALBUMS
+            state.copy(searchAlbums = albums.distinctBy { "${it.ref.source}:${it.ref.id}" },
+                searchLoadingSections = remaining, isLoadingList = remaining.isNotEmpty(),
+                searchErrors = state.searchErrors - SearchSection.ALBUMS,
+                searchPages = state.searchPages + (SearchSection.ALBUMS to page.page),
+                searchTotals = state.searchTotals + (SearchSection.ALBUMS to page.total),
+                searchHasMore = if (page.hasNextPage) state.searchHasMore + SearchSection.ALBUMS
+                    else state.searchHasMore - SearchSection.ALBUMS)
+        }
+    }
+
+    private fun failSearch(query: String, section: SearchSection, error: Throwable) {
+        if (error is AuthenticationExpiredException) reportError(error, "Поиск в Яндекс Музыке недоступен")
+        _state.update { state ->
+            if (state.searchQuery.trim() != query) return@update state
+            val remaining = state.searchLoadingSections - section
+            state.copy(searchLoadingSections = remaining, isLoadingList = remaining.isNotEmpty(),
+                searchErrors = state.searchErrors + (section to (error.message ?: "Не удалось загрузить результаты")))
         }
     }
 

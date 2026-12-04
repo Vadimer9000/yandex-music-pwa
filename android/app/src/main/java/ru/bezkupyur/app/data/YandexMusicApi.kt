@@ -199,16 +199,99 @@ class YandexMusicApi(
         return out
     }
 
-    suspend fun searchTracks(token: String, query: String, likedSet: Set<String> = emptySet()): List<Track> {
+    suspend fun searchCatalog(token: String, query: String, page: Int = 0, likedSet: Set<String> = emptySet()): CatalogSearchPage {
+        val result = searchResult(token, query, "all", page)
+        return CatalogSearchPage(
+            tracks = parseSearchSection(result, "tracks", page) { parseTrack(it, likedSet) },
+            artists = parseSearchSection(result, "artists", page, ::parseSearchArtist),
+            albums = parseSearchSection(result, "albums", page, ::parseSearchAlbum)
+        )
+    }
+
+    suspend fun searchTracks(token: String, query: String, likedSet: Set<String> = emptySet()): List<Track> =
+        searchTracksPage(token, query, 0, likedSet).items
+
+    suspend fun searchTracksPage(
+        token: String,
+        query: String,
+        page: Int,
+        likedSet: Set<String> = emptySet()
+    ): SearchPage<Track> = searchSectionPage(token, query, "track", "tracks", page) { parseTrack(it, likedSet) }
+
+    suspend fun searchArtistsPage(token: String, query: String, page: Int): SearchPage<SearchArtist> =
+        searchSectionPage(token, query, "artist", "artists", page, ::parseSearchArtist)
+
+    suspend fun searchAlbumsPage(token: String, query: String, page: Int): SearchPage<SearchAlbum> =
+        searchSectionPage(token, query, "album", "albums", page, ::parseSearchAlbum)
+
+    private suspend fun searchResult(token: String, query: String, type: String, page: Int): JSONObject {
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(query, "UTF-8") }
-        val result = getJson("$baseUrl/search?text=$encoded&type=track&page=0", token).getJSONObject("result")
-        val results = result.optJSONObject("tracks")?.optJSONArray("results") ?: return emptyList()
-        val out = ArrayList<Track>(results.length())
-        for (i in 0 until results.length()) {
-            val obj = results.optJSONObject(i) ?: continue
-            parseTrack(obj, likedSet)?.let { out.add(it) }
+        return getJson("$baseUrl/search?text=$encoded&type=$type&page=$page", token).optJSONObject("result")
+            ?: JSONObject()
+    }
+
+    private suspend fun <T : Any> searchSectionPage(
+        token: String,
+        query: String,
+        type: String,
+        sectionName: String,
+        page: Int,
+        parse: (JSONObject) -> T?
+    ): SearchPage<T> {
+        val result = searchResult(token, query, type, page)
+        return parseSearchSection(result, sectionName, page, parse)
+            ?: SearchPage(emptyList(), page)
+    }
+
+    private fun <T : Any> parseSearchSection(
+        result: JSONObject,
+        sectionName: String,
+        page: Int,
+        parse: (JSONObject) -> T?
+    ): SearchPage<T>? {
+        val section = result.optJSONObject(sectionName) ?: return null
+        val results = section.optJSONArray("results") ?: return null
+        val items = (0 until results.length()).mapNotNull { results.optJSONObject(it)?.let(parse) }
+        val pager = section.optJSONObject("pager")
+        val total = section.optInt("total", -1).takeIf { it >= 0 }
+            ?: pager?.optInt("total", -1)?.takeIf { it >= 0 }
+        val perPage = section.optInt("perPage", -1).takeIf { it > 0 }
+            ?: pager?.optInt("perPage", -1)?.takeIf { it > 0 }
+        val hasNextPage = when {
+            section.has("hasNextPage") -> section.optBoolean("hasNextPage")
+            section.has("hasMore") -> section.optBoolean("hasMore")
+            total != null -> (page + 1) * (perPage ?: 20) < total
+            else -> results.length() >= (perPage ?: 20)
         }
-        return out
+        return SearchPage(items, page, total, hasNextPage)
+    }
+
+    private fun parseSearchArtist(obj: JSONObject): SearchArtist? {
+        val id = obj.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return null
+        val name = obj.optString("name").takeIf(String::isNotBlank) ?: return null
+        val cover = obj.optJSONObject("cover")?.optString("uri")?.takeIf(String::isNotBlank)
+            ?: obj.optString("coverUri").takeIf(String::isNotBlank)
+            ?: obj.optString("ogImage").takeIf(String::isNotBlank)
+        return SearchArtist(ArtistRef(id = id, name = name), formatCover(cover))
+    }
+
+    private fun parseSearchAlbum(obj: JSONObject): SearchAlbum? {
+        val id = obj.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return null
+        val title = obj.optString("title").takeIf(String::isNotBlank) ?: return null
+        val artists = obj.optJSONArray("artists")?.let { array ->
+            (0 until array.length()).mapNotNull { index ->
+                val artist = array.optJSONObject(index) ?: return@mapNotNull null
+                val artistId = artist.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val artistName = artist.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+                ArtistRef(id = artistId, name = artistName)
+            }
+        }.orEmpty()
+        val cover = obj.optString("coverUri").takeIf(String::isNotBlank)
+            ?: obj.optJSONObject("cover")?.optString("uri")?.takeIf(String::isNotBlank)
+            ?: obj.optString("ogImage").takeIf(String::isNotBlank)
+        val year = obj.optInt("year", 0).takeIf { it > 0 }
+        val type = obj.optString("type").takeIf(String::isNotBlank)
+        return SearchAlbum(AlbumRef(id = id, title = title), artists, formatCover(cover), year, type)
     }
 
     suspend fun setLike(token: String, uid: String, trackId: String, like: Boolean): Boolean {

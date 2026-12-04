@@ -16,6 +16,46 @@ data class Track(
     val catalogAddedAtMs: Long = 0L
 )
 
+enum class SearchSection { TRACKS, ARTISTS, ALBUMS }
+
+data class ArtistRef(
+    val source: String = "yandex",
+    val id: String,
+    val name: String
+)
+
+data class AlbumRef(
+    val source: String = "yandex",
+    val id: String,
+    val title: String
+)
+
+data class SearchArtist(
+    val ref: ArtistRef,
+    val coverUrl: String? = null
+)
+
+data class SearchAlbum(
+    val ref: AlbumRef,
+    val artists: List<ArtistRef> = emptyList(),
+    val coverUrl: String? = null,
+    val year: Int? = null,
+    val type: String? = null
+)
+
+data class SearchPage<T>(
+    val items: List<T>,
+    val page: Int,
+    val total: Int? = null,
+    val hasNextPage: Boolean = false
+)
+
+data class CatalogSearchPage(
+    val tracks: SearchPage<Track>? = null,
+    val artists: SearchPage<SearchArtist>? = null,
+    val albums: SearchPage<SearchAlbum>? = null
+)
+
 data class PlaylistItem(
     val uid: String,
     val kind: String,

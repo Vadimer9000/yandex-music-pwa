@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
@@ -82,6 +83,9 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.SearchArtist
+import ru.bezkupyur.app.data.SearchAlbum
+import ru.bezkupyur.app.data.SearchSection
 import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.AudioQuality
 import ru.bezkupyur.app.data.ThemeMode
@@ -461,6 +465,7 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
     var selectedSource by rememberSaveable { mutableStateOf("") }
     var downloadedOnly by rememberSaveable { mutableStateOf(false) }
     var sortMode by rememberSaveable { mutableIntStateOf(0) }
+    var selectedSearchSection by rememberSaveable { mutableIntStateOf(0) }
     val query = if (catalog) state.catalogQuery else state.searchQuery
     val downloaded = remember(state.offlineTracks) { state.offlineTracks.mapTo(HashSet()) { it.id } }
     val sources = remember(state.catalogTracks) {
@@ -477,11 +482,7 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
             } }
             .toList()
     }
-    val bestMatch = state.searchResults.firstOrNull()
-    val catalogMatches = state.searchResults.filter { it.isUncensored && it.id != bestMatch?.id }
-    val trackMatches = state.searchResults.filter { !it.isUncensored && it.id != bestMatch?.id }
-    val artists = state.searchResults.asSequence().flatMap { it.artists.split(',').asSequence() }
-        .map(String::trim).filter(String::isNotBlank).distinctBy { it.lowercase() }.take(8).toList()
+    val searchSections = listOf("Все", "Треки", "Артисты", "Альбомы")
     LaunchedEffect(query, catalog) {
         if (!catalog && query.isNotBlank()) {
             delay(700)
@@ -508,6 +509,23 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
                 }
             }, enabled = clipboard.getText()?.text?.isNotBlank() == true) {
                 Icon(Icons.Default.ContentPaste, "Вставить ссылку из буфера", tint = Muted)
+            }
+        }
+
+        if (!catalog && query.isNotBlank()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                searchSections.forEachIndexed { index, label ->
+                    val count = when (index) {
+                        1 -> state.searchTotals[SearchSection.TRACKS] ?: state.searchResults.size
+                        2 -> state.searchTotals[SearchSection.ARTISTS] ?: state.searchArtists.size
+                        3 -> state.searchTotals[SearchSection.ALBUMS] ?: state.searchAlbums.size
+                        else -> null
+                    }
+                    FilterChip(selected = selectedSearchSection == index,
+                        onClick = { selectedSearchSection = index },
+                        label = { Text(if (count == null || index == 0) label else "$label · $count") })
+                }
             }
         }
 
@@ -563,38 +581,158 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                if (state.isLoadingList && state.searchResults.isEmpty()) item("search-loading") { LoadingTracks() }
-                if (bestMatch != null) {
-                    item(key = "best-title") { SectionTitle("Лучшее совпадение") }
-                    item(key = "best-${bestMatch.id}") { TrackRow(bestMatch, state, vm, onPlay = { vm.playQueue(listOf(bestMatch), 0) }, featured = true) }
+                val showAll = selectedSearchSection == 0
+                val showTracks = showAll || selectedSearchSection == 1
+                val showArtists = showAll || selectedSearchSection == 2
+                val showAlbums = showAll || selectedSearchSection == 3
+
+                if (showAll && state.isLoadingList && state.searchLoadingSections.isEmpty() && state.searchResults.isEmpty() &&
+                    state.searchArtists.isEmpty() && state.searchAlbums.isEmpty()) {
+                    item(key = "search-loading") { LoadingTracks() }
                 }
-                if (trackMatches.isNotEmpty()) {
-                    item(key = "tracks-title") { SectionTitle("Треки") }
-                    itemsIndexed(trackMatches, key = { _, track -> "track:${track.id}" }) { index, track ->
-                        TrackRow(track, state, vm, onPlay = { vm.playQueue(trackMatches, index) })
-                    }
-                }
-                if (artists.isNotEmpty()) {
-                    item(key = "artists-title") { SectionTitle("Исполнители") }
-                    items(artists, key = { "artist:$it" }) { artist ->
-                        Row(Modifier.fillMaxWidth().clickable { vm.search(artist) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Person, null, tint = Muted, modifier = Modifier.size(32.dp))
-                            Text(artist, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Default.ChevronRight, null, tint = Muted)
+
+                if (showTracks) {
+                    val tracks = if (showAll) state.searchResults.take(5) else state.searchResults
+                    val showSection = tracks.isNotEmpty() || SearchSection.TRACKS in state.searchLoadingSections ||
+                        SearchSection.TRACKS in state.searchErrors
+                    if (showSection) item(key = "tracks-title") { SectionTitle("Треки") }
+                    if (tracks.isNotEmpty()) {
+                        itemsIndexed(tracks, key = { _, track -> "search-track:${track.originalYandexTrackId ?: track.id}" }) { index, track ->
+                            TrackRow(track, state, vm, onPlay = { vm.playQueue(tracks, index) })
                         }
+                    } else if (SearchSection.TRACKS in state.searchLoadingSections) {
+                        item(key = "tracks-loading") { LoadingTracks() }
+                    }
+                    state.searchErrors[SearchSection.TRACKS]?.let { error ->
+                        item(key = "tracks-error") { SearchErrorRow(error) { vm.search(state.searchQuery) } }
+                    }
+                    if (showAll && (state.searchResults.isNotEmpty() || SearchSection.TRACKS in state.searchHasMore)) {
+                        item(key = "tracks-more") {
+                            TextButton(onClick = { selectedSearchSection = 1 }, modifier = Modifier.fillMaxWidth()) { Text("Показать все треки") }
+                        }
+                    } else if (!showAll && SearchSection.TRACKS in state.searchHasMore) {
+                        item(key = "tracks-next") { SearchMoreButton(SearchSection.TRACKS in state.searchLoadingSections) { vm.loadMoreSearch(SearchSection.TRACKS) } }
                     }
                 }
-                if (catalogMatches.isNotEmpty()) {
-                    item(key = "uncensored-title") { SectionTitle("Совпадения в каталоге «Без купюр»") }
-                    itemsIndexed(catalogMatches, key = { _, track -> "unc:${track.id}" }) { index, track ->
-                        TrackRow(track, state, vm, onPlay = { vm.playQueue(catalogMatches, index) })
+
+                if (showArtists) {
+                    val artists = if (showAll) state.searchArtists.take(5) else state.searchArtists
+                    val showSection = artists.isNotEmpty() || SearchSection.ARTISTS in state.searchLoadingSections ||
+                        SearchSection.ARTISTS in state.searchErrors
+                    if (showSection) item(key = "artists-title") { SectionTitle("Артисты") }
+                    if (artists.isNotEmpty()) {
+                        items(artists, key = { "search-artist:${it.ref.source}:${it.ref.id}" }) { artist -> SearchArtistRow(artist) }
+                    } else if (SearchSection.ARTISTS in state.searchLoadingSections) {
+                        item(key = "artists-loading") { LoadingTracks() }
+                    }
+                    state.searchErrors[SearchSection.ARTISTS]?.let { error ->
+                        item(key = "artists-error") { SearchErrorRow(error) { vm.search(state.searchQuery) } }
+                    }
+                    if (showAll && (state.searchArtists.isNotEmpty() || SearchSection.ARTISTS in state.searchHasMore)) {
+                        item(key = "artists-more") {
+                            TextButton(onClick = { selectedSearchSection = 2 }, modifier = Modifier.fillMaxWidth()) { Text("Показать всех артистов") }
+                        }
+                    } else if (!showAll && SearchSection.ARTISTS in state.searchHasMore) {
+                        item(key = "artists-next") { SearchMoreButton(SearchSection.ARTISTS in state.searchLoadingSections) { vm.loadMoreSearch(SearchSection.ARTISTS) } }
                     }
                 }
-                if (state.searchResults.isEmpty() && !state.isLoadingList) item(key = "no-result") {
-                    EmptyState("Ничего не найдено", "Проверьте название или вставьте ссылку на трек Яндекс Музыки")
+
+                if (showAlbums) {
+                    val albums = if (showAll) state.searchAlbums.take(5) else state.searchAlbums
+                    val showSection = albums.isNotEmpty() || SearchSection.ALBUMS in state.searchLoadingSections ||
+                        SearchSection.ALBUMS in state.searchErrors
+                    if (showSection) item(key = "albums-title") { SectionTitle("Альбомы") }
+                    if (albums.isNotEmpty()) {
+                        items(albums, key = { "search-album:${it.ref.source}:${it.ref.id}" }) { album -> SearchAlbumRow(album) }
+                    } else if (SearchSection.ALBUMS in state.searchLoadingSections) {
+                        item(key = "albums-loading") { LoadingTracks() }
+                    }
+                    state.searchErrors[SearchSection.ALBUMS]?.let { error ->
+                        item(key = "albums-error") { SearchErrorRow(error) { vm.search(state.searchQuery) } }
+                    }
+                    if (showAll && (state.searchAlbums.isNotEmpty() || SearchSection.ALBUMS in state.searchHasMore)) {
+                        item(key = "albums-more") {
+                            TextButton(onClick = { selectedSearchSection = 3 }, modifier = Modifier.fillMaxWidth()) { Text("Показать все альбомы") }
+                        }
+                    } else if (!showAll && SearchSection.ALBUMS in state.searchHasMore) {
+                        item(key = "albums-next") { SearchMoreButton(SearchSection.ALBUMS in state.searchLoadingSections) { vm.loadMoreSearch(SearchSection.ALBUMS) } }
+                    }
+                }
+
+                val hasVisibleResults = when (selectedSearchSection) {
+                    1 -> state.searchResults.isNotEmpty()
+                    2 -> state.searchArtists.isNotEmpty()
+                    3 -> state.searchAlbums.isNotEmpty()
+                    else -> state.searchResults.isNotEmpty() || state.searchArtists.isNotEmpty() || state.searchAlbums.isNotEmpty()
+                }
+                if (!hasVisibleResults && !state.isLoadingList && state.searchLoadingSections.isEmpty() && state.searchErrors.isEmpty()) item(key = "no-result") {
+                    val message = when {
+                        selectedSearchSection == 2 && state.settings.offlineMode -> "Поиск артистов недоступен в офлайн-режиме"
+                        selectedSearchSection == 3 && state.settings.offlineMode -> "Поиск альбомов недоступен в офлайн-режиме"
+                        selectedSearchSection == 2 && state.account == null -> "Подключите аккаунт, чтобы искать артистов в каталоге"
+                        selectedSearchSection == 3 && state.account == null -> "Подключите аккаунт, чтобы искать альбомы в каталоге"
+                        else -> "Проверьте название трека, артиста или альбома"
+                    }
+                    EmptyState("Ничего не найдено", message)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SearchArtistRow(artist: SearchArtist) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (artist.coverUrl != null) {
+            AsyncImage(model = artist.coverUrl, contentDescription = "Фото: ${artist.ref.name}",
+                modifier = Modifier.size(48.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+        } else {
+            Icon(Icons.Default.Person, null, tint = Muted,
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(CardDark).padding(10.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(artist.ref.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge)
+            Text("Артист", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun SearchAlbumRow(album: SearchAlbum) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (album.coverUrl != null) {
+            AsyncImage(model = album.coverUrl, contentDescription = "Обложка: ${album.ref.title}",
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+        } else {
+            Icon(Icons.Default.Album, null, tint = Muted,
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(CardDark).padding(10.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(album.ref.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge)
+            val artists = album.artists.joinToString(", ") { it.name }
+            val details = listOfNotNull(artists.takeIf(String::isNotBlank), album.year?.toString(), album.type).joinToString(" · ")
+            Text(details.ifBlank { "Альбом" }, color = Muted, style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun SearchErrorRow(message: String, retry: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Не удалось загрузить раздел: $message", Modifier.weight(1f), color = Muted,
+            style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = retry) { Text("Повторить") }
+    }
+}
+
+@Composable
+private fun SearchMoreButton(loading: Boolean, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+        if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        else Text("Загрузить ещё")
     }
 }
 
