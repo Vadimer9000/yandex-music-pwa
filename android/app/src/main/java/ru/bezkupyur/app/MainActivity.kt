@@ -5,12 +5,26 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
@@ -22,6 +36,7 @@ import ru.bezkupyur.app.ui.PlayerViewModel
 
 class MainActivity : ComponentActivity() {
     private val vm: PlayerViewModel by viewModels()
+    private val shakeDetector = ShakeDetector()
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -40,6 +55,7 @@ class MainActivity : ComponentActivity() {
         }
 
         if (savedInstanceState == null) handleShareIntent(intent)
+        observeShakeSetting()
 
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()
@@ -63,6 +79,41 @@ class MainActivity : ComponentActivity() {
             }
             MusicTheme(state.settings.themeMode) {
                 AppScreen(state = state, vm = vm)
+            }
+        }
+    }
+
+    private fun observeShakeSetting() {
+        val manager = getSystemService(SensorManager::class.java) ?: return
+        val accelerometer = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                    !vm.state.value.settings.shakeForWave) return
+                val gravity = SensorManager.GRAVITY_EARTH
+                if (shakeDetector.onAcceleration(
+                        event.values[0] / gravity, event.values[1] / gravity,
+                        event.values[2] / gravity, event.timestamp / 1_000_000L
+                    ) && vm.shakeForWave()) {
+                    window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    Toast.makeText(this@MainActivity, "Обновляем Мою волну…", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                vm.state.map { it.settings.shakeForWave }.distinctUntilChanged().collectLatest { enabled ->
+                    if (enabled) {
+                        try {
+                            manager.registerListener(listener, accelerometer, SensorManager.SENSOR_DELAY_GAME)
+                            awaitCancellation()
+                        } finally {
+                            manager.unregisterListener(listener)
+                        }
+                    }
+                }
             }
         }
     }

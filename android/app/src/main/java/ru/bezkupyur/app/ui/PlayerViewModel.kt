@@ -474,6 +474,14 @@ class PlayerViewModel @JvmOverloads constructor(
         _state.update { it.copy(waveStation = station, waveTracks = emptyList(), activeTab = AppTab.WAVE) }
         loadWave(start = true)
     }
+    fun shakeForWave(): Boolean {
+        val state = _state.value
+        if (!state.settings.shakeForWave || state.settings.offlineMode ||
+            authStore.token == null || waveJob?.isActive == true) return false
+        val personal = WaveStation()
+        startWave(if (state.waveStation.id == personal.id) state.waveStation else personal)
+        return true
+    }
     fun updateWaveSettings(settings: WaveSettings) {
         waveJob?.cancel()
         loadWave(settings = settings)
@@ -492,7 +500,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 val tracks = batch.tracks.map(::decorateTrack)
                 val ctrl = mediaController
                 val isWave = ctrl?.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true
-                val prefix = if (append) old else if (isWave) _state.value.currentQueue.take(ctrl!!.currentMediaItemIndex + 1) else emptyList()
+                val prefix = if (append) old else if (isWave && !start) _state.value.currentQueue.take(ctrl!!.currentMediaItemIndex + 1) else emptyList()
                 val merged = WaveRotor.append(prefix, tracks)
                 _state.update { it.copy(waveStation = station.copy(batchId = batch.batchId, settings = settings ?: station.settings), waveTracks = merged) }
                 if (isWave && !start) {
