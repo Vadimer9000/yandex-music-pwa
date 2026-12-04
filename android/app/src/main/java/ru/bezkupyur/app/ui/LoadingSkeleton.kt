@@ -3,7 +3,6 @@ package ru.bezkupyur.app.ui
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -27,10 +26,11 @@ internal fun ShimmerBlock(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun LoadingTracks() {
-    LazyColumn(Modifier.fillMaxSize().semantics { contentDescription = "Загрузка треков" },
-        userScrollEnabled = false, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    // This placeholder also lives inside lazy-list items; its parent owns scrolling.
+    Column(Modifier.fillMaxWidth().semantics { contentDescription = "Загрузка треков" }
+        .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(6) {
+        repeat(6) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ShimmerBlock(Modifier.size(48.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {

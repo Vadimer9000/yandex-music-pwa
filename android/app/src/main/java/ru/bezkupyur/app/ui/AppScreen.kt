@@ -504,7 +504,7 @@ private fun TrackList(tracks: List<Track>, state: MainUiState, vm: PlayerViewMod
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         header?.let { item(key = "header", contentType = "header") { it() } }
         if (loading && tracks.isEmpty()) item(key = "loading", contentType = "loading") {
-            Box(Modifier.fillMaxWidth().height(352.dp)) { LoadingTracks() }
+            LoadingTracks()
         }
         if (tracks.isEmpty() && !loading) item(key = "empty", contentType = "empty") { EmptyState("Треков пока нет", empty) }
         itemsIndexed(tracks, key = { index, _ -> keys[index] }, contentType = { _, _ -> "track" }) { index, track ->

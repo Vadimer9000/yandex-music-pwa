@@ -130,6 +130,30 @@ class DesignSystemTest {
         }
     }
 
+    @Test fun searchLoadingPlaceholderUsesOnlyTheResultsScrollContainer() {
+        val models = androidx.lifecycle.ViewModelStore()
+        lateinit var vm: PlayerViewModel
+        compose.runOnIdle {
+            vm = PlayerViewModel(org.robolectric.RuntimeEnvironment.getApplication(), autoStart = false)
+            models.put("player", vm)
+        }
+        try {
+            compose.setContent {
+                MusicTheme {
+                    AppScreen(MainUiState(activeTab = AppTab.SEARCH,
+                        searchQuery = "unavailable song", isLoadingList = true), vm)
+                }
+            }
+            compose.onNodeWithContentDescription("Загрузка треков").assertIsDisplayed()
+            compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+                .assertCountEquals(1)
+            compose.onNodeWithTag("nav-MY").assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(AppTab.MY, vm.state.value.activeTab) }
+        } finally {
+            compose.runOnIdle { models.clear() }
+        }
+    }
+
     @Test fun dominantColorRejectsMarginsAndFallsBackForEmptyCover() {
         val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
         try {
