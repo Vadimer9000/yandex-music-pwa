@@ -181,7 +181,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     }, bottomBar = {
         Column {
             state.currentTrack?.let { MiniPlayer(state, vm, artworkColor) { fullPlayer = true } }
-            PrimaryNavigation(state.activeTab) { tab -> settingsOpen = false; vm.selectTab(tab) }
+            PrimaryNavigation(state.activeTab, state.settings.showUncensoredTab) { tab -> settingsOpen = false; vm.selectTab(tab) }
         }
     }) { padding ->
         // Scaffold reserves the measured mini-player + navigation height; lists add breathing room inside it.
@@ -189,7 +189,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             if (settingsOpen) {
                 SettingsScreen(state, vm, onClearCache = { clearCacheConfirmation = true }, onOpenAccount = {
                     if (state.account == null) vm.openAuthDialog(true) else account = true
-                })
+                }, onOpenCatalog = { settingsOpen = false; vm.selectTab(AppTab.UNCENSORED) })
             } else pages.SaveableStateProvider(state.activeTab.name) {
                 when (state.activeTab) {
                     AppTab.WAVE -> Home(state, vm, artworkColor)
@@ -204,7 +204,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
 }
 
 @Composable
-private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache: () -> Unit, onOpenAccount: () -> Unit) {
+private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache: () -> Unit, onOpenAccount: () -> Unit, onOpenCatalog: () -> Unit) {
     val context = LocalContext.current
     val cacheLimits = AppSettings.cacheLimitsMb
     val cacheIndex = cacheLimits.indexOf(state.settings.cacheLimitMb).coerceAtLeast(0)
@@ -300,6 +300,10 @@ private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache
         item(key = "uncensored") {
             SettingsCard {
                 Text("Без купюр", style = MaterialTheme.typography.titleMedium)
+                SettingsSwitchRow("Показывать вкладку «Без купюр»", state.settings.showUncensoredTab) {
+                    vm.updateSettings(state.settings.copy(showUncensoredTab = it))
+                }
+                SettingsActionRow("Открыть каталог", "Все записи «Без купюр»", onOpenCatalog)
                 SettingsSwitchRow("Автозамена треков", state.settings.autoReplaceUncensored) {
                     vm.updateSettings(state.settings.copy(autoReplaceUncensored = it))
                 }

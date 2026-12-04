@@ -39,7 +39,8 @@ private val destinations = listOf(
     Destination(AppTab.UNCENSORED, Icons.Outlined.Shield, Icons.Filled.Shield))
 
 @Composable
-internal fun PrimaryNavigation(activeTab: AppTab, onSelect: (AppTab) -> Unit) {
+internal fun PrimaryNavigation(activeTab: AppTab, showUncensoredTab: Boolean = true, onSelect: (AppTab) -> Unit) {
+    val visibleDestinations = destinations.filter { showUncensoredTab || it.tab != AppTab.UNCENSORED }
     Column(Modifier.fillMaxWidth().background(BgDark.copy(alpha = 0.94f)).navigationBarsPadding()) {
         HorizontalDivider(color = Hairline)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -48,9 +49,9 @@ internal fun PrimaryNavigation(activeTab: AppTab, onSelect: (AppTab) -> Unit) {
             val style = MaterialTheme.typography.labelMedium
             // Use the same text measurer and font scale as Text, then choose a shared size
             // that leaves a small safety margin inside each destination's padded width.
-            val widestLabel = destinations.maxBy { measurer.measure(it.tab.title, style, softWrap = false).size.width }.tab.title
+            val widestLabel = visibleDestinations.maxBy { measurer.measure(it.tab.title, style, softWrap = false).size.width }.tab.title
             val available = with(density) {
-                (maxWidth / destinations.size - 10.dp).toPx().toInt().coerceAtLeast(1)
+                (maxWidth / visibleDestinations.size - 10.dp).toPx().toInt().coerceAtLeast(1)
             }
             val labelSize = remember(widestLabel, available, style, density, measurer) {
                 var low = 4f
@@ -69,12 +70,12 @@ internal fun PrimaryNavigation(activeTab: AppTab, onSelect: (AppTab) -> Unit) {
                 (low * 0.96f).sp
             }
             val labelHeight = with(density) {
-                destinations.maxOf {
+                visibleDestinations.maxOf {
                     measurer.measure(it.tab.title, style.copy(fontSize = labelSize), softWrap = false).size.height
                 }.toDp() + 2.dp
             }
             Row(Modifier.fillMaxWidth().selectableGroup()) {
-                destinations.forEach { destination ->
+                visibleDestinations.forEach { destination ->
                     val selected = activeTab == destination.tab || (activeTab == AppTab.OFFLINE && destination.tab == AppTab.MY)
                     val tint = animateColorAsState(if (selected) Ink else Muted, tween(180), label = "navigation tint").value
                     Column(Modifier.weight(1f).heightIn(min = 64.dp)

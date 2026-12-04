@@ -283,7 +283,10 @@ class PlayerViewModel @JvmOverloads constructor(
         val wasOffline = _state.value.settings.offlineMode
         settingsStore.settings = settings
         api.offlineMode = settings.offlineMode
-        _state.update { it.copy(settings = settings) }
+        _state.update {
+            it.copy(settings = settings, activeTab = if (it.settings.showUncensoredTab &&
+                !settings.showUncensoredTab && it.activeTab == AppTab.UNCENSORED) AppTab.WAVE else it.activeTab)
+        }
         if (!wasOffline && settings.offlineMode) {
             authJob?.cancel()
             metadataJob?.cancel()

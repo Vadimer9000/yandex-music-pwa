@@ -20,9 +20,10 @@ class SettingsLogicTest {
         assertEquals(false, defaults.autoPlayBluetooth)
         assertEquals(false, defaults.shakeForWave)
         assertEquals(true, defaults.autoReplaceUncensored)
+        assertEquals(true, defaults.showUncensoredTab)
         assertEquals(defaults, AppSettings.fromStorage(emptyMap<String, Any>()))
 
-        val custom = AppSettings(ThemeMode.LIGHT, AudioQuality.ECONOMY, true, true, 2048, true, true, false)
+        val custom = AppSettings(ThemeMode.LIGHT, AudioQuality.ECONOMY, true, true, 2048, true, true, false, false)
         assertEquals(custom, AppSettings.fromStorage(custom.toStorage()))
     }
 

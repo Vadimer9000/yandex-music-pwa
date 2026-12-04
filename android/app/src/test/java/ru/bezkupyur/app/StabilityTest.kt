@@ -61,6 +61,26 @@ class StabilityTest {
         return PlayerViewModel(app, api, false).also { models.put("player", it) }
     }
 
+    @Test fun hidingCatalogTabPersistsAndKeepsDirectAccess() {
+        val vm = model()
+        vm.updateSettings(AppSettings())
+        vm.selectTab(ru.bezkupyur.app.ui.AppTab.UNCENSORED)
+        vm.updateSettings(vm.state.value.settings.copy(showUncensoredTab = false))
+        assertEquals(ru.bezkupyur.app.ui.AppTab.WAVE, vm.state.value.activeTab)
+        assertFalse(SettingsStore(app).settings.showUncensoredTab)
+
+        val restored = model()
+        assertFalse(restored.state.value.settings.showUncensoredTab)
+        restored.selectTab(ru.bezkupyur.app.ui.AppTab.UNCENSORED)
+        assertEquals(ru.bezkupyur.app.ui.AppTab.UNCENSORED, restored.state.value.activeTab)
+        // Other settings must not close a catalog opened through a direct entry point.
+        restored.updateSettings(restored.state.value.settings.copy(autoReplaceUncensored = false))
+        assertEquals(ru.bezkupyur.app.ui.AppTab.UNCENSORED, restored.state.value.activeTab)
+        restored.selectTab(ru.bezkupyur.app.ui.AppTab.MY)
+        restored.updateSettings(restored.state.value.settings.copy(showUncensoredTab = true))
+        assertEquals(ru.bezkupyur.app.ui.AppTab.MY, restored.state.value.activeTab)
+    }
+
     private fun store(): OfflineStore {
         val files = temp.newFolder()
         val context = object : ContextWrapper(app) { override fun getFilesDir() = files }

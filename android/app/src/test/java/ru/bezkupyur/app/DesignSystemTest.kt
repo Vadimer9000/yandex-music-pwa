@@ -73,6 +73,22 @@ class DesignSystemTest {
         compose.onNodeWithTag("nav-MY").assertIsSelected()
     }
 
+    @Test fun catalogNavigationCanBeHiddenAndRestored() {
+        var visible by mutableStateOf(true)
+        var selected by mutableStateOf(AppTab.WAVE)
+        compose.setContent {
+            MusicTheme { PrimaryNavigation(selected, visible) { selected = it } }
+        }
+        compose.onNodeWithTag("nav-UNCENSORED").assertExists()
+        compose.runOnIdle { visible = false }
+        compose.onNodeWithTag("nav-UNCENSORED").assertDoesNotExist()
+        for (tab in listOf(AppTab.WAVE, AppTab.MY, AppTab.SEARCH)) {
+            compose.onNodeWithTag("nav-${tab.name}").performClick().assertIsSelected()
+        }
+        compose.runOnIdle { visible = true }
+        compose.onNodeWithTag("nav-UNCENSORED").performClick().assertIsSelected()
+    }
+
     @Test fun scrubberSeeksWithAccessibleActionAndRespectsDisabledState() {
         var position by mutableFloatStateOf(20f)
         var enabled by mutableStateOf(true)

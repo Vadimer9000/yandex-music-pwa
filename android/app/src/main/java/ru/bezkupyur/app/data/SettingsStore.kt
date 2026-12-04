@@ -14,7 +14,8 @@ data class AppSettings(
     val cacheLimitMb: Int = 1024,
     val autoPlayBluetooth: Boolean = false,
     val shakeForWave: Boolean = false,
-    val autoReplaceUncensored: Boolean = true
+    val autoReplaceUncensored: Boolean = true,
+    val showUncensoredTab: Boolean = true
 ) {
     fun toStorage(): Map<String, Any> = mapOf(
         "theme_mode" to themeMode.name,
@@ -24,7 +25,8 @@ data class AppSettings(
         "cache_limit_mb" to cacheLimitMb,
         "auto_play_bluetooth" to autoPlayBluetooth,
         "shake_for_wave" to shakeForWave,
-        "auto_replace_uncensored" to autoReplaceUncensored
+        "auto_replace_uncensored" to autoReplaceUncensored,
+        "show_uncensored_tab" to showUncensoredTab
     )
 
     companion object {
@@ -39,7 +41,8 @@ data class AppSettings(
                 ?.takeIf { it in cacheLimitsMb } ?: 1024,
             autoPlayBluetooth = values["auto_play_bluetooth"] as? Boolean ?: false,
             shakeForWave = values["shake_for_wave"] as? Boolean ?: false,
-            autoReplaceUncensored = values["auto_replace_uncensored"] as? Boolean ?: true
+            autoReplaceUncensored = values["auto_replace_uncensored"] as? Boolean ?: true,
+            showUncensoredTab = values["show_uncensored_tab"] as? Boolean ?: true
         )
 
         private fun <T : Enum<T>> enumValue(value: Any?, values: Array<T>, fallback: T): T =
@@ -63,6 +66,7 @@ class SettingsStore(context: Context) {
                 putBoolean("auto_play_bluetooth", values.getValue("auto_play_bluetooth") as Boolean)
                 putBoolean("shake_for_wave", values.getValue("shake_for_wave") as Boolean)
                 putBoolean("auto_replace_uncensored", values.getValue("auto_replace_uncensored") as Boolean)
+                putBoolean("show_uncensored_tab", values.getValue("show_uncensored_tab") as Boolean)
             }.apply()
         }
 }
