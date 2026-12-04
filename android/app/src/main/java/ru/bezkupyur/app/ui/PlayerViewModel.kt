@@ -665,6 +665,8 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun playNext() { mediaController?.seekToNextMediaItem() }
     fun playPrevious() { mediaController?.seekToPrevious() }
+    // Swipes always select the previous track; the button retains restart semantics.
+    fun swipePreviousTrack() { mediaController?.seekToPreviousMediaItem() }
 
     fun toggleShuffle() {
         mediaController?.let { controller ->

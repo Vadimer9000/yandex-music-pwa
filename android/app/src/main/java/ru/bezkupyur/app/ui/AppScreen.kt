@@ -13,8 +13,6 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -743,6 +741,7 @@ private fun TrackRow(
             }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Источник базы") }
         }, dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)
+        .playerSwipes(track.id, onLeft = if (state.account != null) ({ vm.toggleLike(track) }) else null)
         .clip(rowShape).background(if (current) CardDark else Color.Transparent)
         .clickable(onClick = onPlay).padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -908,29 +907,19 @@ private fun OfflineScreen(state: MainUiState, vm: PlayerViewModel, onDelete: (Tr
 private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Color, onOpen: () -> Unit) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
-    var horizontalDrag by remember(track.id) { mutableFloatStateOf(0f) }
-    var verticalDrag by remember(track.id) { mutableFloatStateOf(0f) }
     Surface(color = CardDark, shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp,
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth()
             .semantics { contentDescription = "Открыть плеер" }
-            .pointerInput(track.id) {
-                detectVerticalDragGestures(onVerticalDrag = { change, amount -> change.consume(); verticalDrag += amount },
-                    onDragEnd = { if (verticalDrag < -48.dp.toPx()) onOpen(); verticalDrag = 0f },
-                    onDragCancel = { verticalDrag = 0f })
-            }.clickable(onClick = onOpen)) {
+            .playerSwipes(track.id,
+                onLeft = if (state.currentIndex < state.currentQueue.lastIndex) vm::playNext else null,
+                onRight = if (state.currentIndex > 0) vm::swipePreviousTrack else null,
+                onUp = onOpen)
+            .clickable(onClick = onOpen)) {
         Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Brush.horizontalGradient(
             listOf(lerp(CardDark, artworkColor, 0.18f), CardDark)))) {
             Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CoverArt(track.coverUrl, Modifier.size(44.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)
-                    .pointerInput(track.id) {
-                        detectHorizontalDragGestures(onHorizontalDrag = { change, amount -> change.consume(); horizontalDrag += amount },
-                            onDragEnd = {
-                                if (horizontalDrag < -48.dp.toPx()) vm.playNext()
-                                else if (horizontalDrag > 48.dp.toPx()) vm.playPrevious()
-                                horizontalDrag = 0f
-                            }, onDragCancel = { horizontalDrag = 0f })
-                    }) {
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     AnimatedContent(targetState = track, transitionSpec = {
                         (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 5 }) togetherWith
                             (fadeOut(tween(120)) + slideOutHorizontally(tween(120)) { -it / 5 })
@@ -986,8 +975,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     val downloading = track.id in state.downloadingIds
     val context = LocalContext.current
     val coverScale by animateFloatAsState(if (state.isPlaying) 1f else 0.96f, animationSpec = tween(420, easing = FastOutSlowInEasing), label = "cover-scale")
-    var headerDrag by remember(track.id) { mutableFloatStateOf(0f) }
-    val dragOffset by animateFloatAsState(headerDrag.coerceAtLeast(0f), tween(90), label = "player drag")
+    val swipeNext: (() -> Unit)? = if (state.currentIndex < state.currentQueue.lastIndex) vm::playNext else null
+    val swipePrevious: (() -> Unit)? = if (state.currentIndex > 0) vm::swipePreviousTrack else null
     val darkSurface = BgDark.luminance() < 0.5f
     val safeArtworkColor = remember(artworkColor, darkSurface) {
         contrastSafeArtworkColor(artworkColor, darkSurface)
@@ -1004,17 +993,14 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
             if (url != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Открыть источник") } },
         dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
-    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationY = dragOffset }.background(Brush.verticalGradient(
+    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(lerp(BgDark, safeArtworkColor, 0.38f), lerp(BgDark, safeArtworkColor, 0.12f), BgDark)))
         .statusBarsPadding().navigationBarsPadding()) {
         val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().pointerInput(track.id) {
-                detectVerticalDragGestures(onVerticalDrag = { change, amount -> change.consume(); headerDrag += amount },
-                    onDragEnd = { if (headerDrag > 56.dp.toPx()) onClose(); headerDrag = 0f },
-                    onDragCancel = { headerDrag = 0f })
-            }, verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose),
+                verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Закрыть плеер", tint = Ink) }
                 TextButton(onClick = {
                     when {
@@ -1031,6 +1017,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
             }
             Spacer(Modifier.height(12.dp))
             CoverArt(track.coverUrl, Modifier.widthIn(max = coverSize).fillMaxWidth().aspectRatio(1f)
+                .playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose)
                 .graphicsLayer { scaleX = coverScale; scaleY = coverScale }
                 .shadow(24.dp, RoundedCornerShape(20.dp)), radius = 20)
             Spacer(Modifier.height(16.dp))
