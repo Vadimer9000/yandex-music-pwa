@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
@@ -56,7 +55,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -70,7 +68,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -594,7 +591,7 @@ private fun Collection(state: MainUiState, vm: PlayerViewModel) {
                     selectedArtist = ""
                     vm.openPlaylist(null)
                     if (index == 4) vm.selectTab(AppTab.OFFLINE)
-                }, label = { Text(label) })
+                }, shape = RoundedCornerShape(50), label = { Text(label) })
             }
         }
         if (state.account == null) {
@@ -612,10 +609,10 @@ private fun Collection(state: MainUiState, vm: PlayerViewModel) {
         } else if (state.selectedPlaylist != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { vm.openPlaylist(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад к коллекции") }
-                Text(state.selectedPlaylist.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = { vm.startPlaylistWave(state.selectedPlaylist) }) { Text("Моя волна по плейлисту") }
-            TrackList(state.playlistTracks, state, vm, loading = state.isLoadingLibrary)
+            TrackList(state.playlistTracks, state, vm, loading = state.isLoadingLibrary,
+                header = { CollectionHeader(state.selectedPlaylist.title, state.selectedPlaylist.coverUrl,
+                    state.playlistTracks, state, vm) { vm.startPlaylistWave(state.selectedPlaylist) } })
         } else if (section == 1 && state.isLoadingLibrary) {
             LoadingTracks()
         } else if (section == 1) {
@@ -658,8 +655,37 @@ private fun Collection(state: MainUiState, vm: PlayerViewModel) {
                 TrackList(tracks, state, vm, empty = "Нет треков")
             }
         } else {
-            TextButton(onClick = { vm.startPlaylistWave() }) { Text("Моя волна по плейлисту") }
-            TrackList(state.likedTracks, state, vm, loading = state.isLoadingLibrary, empty = "Здесь появятся треки с отметкой «Мне нравится»")
+            TrackList(state.likedTracks, state, vm, loading = state.isLoadingLibrary,
+                empty = "Здесь появятся треки с отметкой «Мне нравится»",
+                header = { CollectionHeader("Мне нравится", state.likedTracks.firstOrNull()?.coverUrl,
+                    state.likedTracks, state, vm) { vm.startPlaylistWave() } })
+        }
+    }
+}
+
+@Composable
+private fun CollectionHeader(title: String, coverUrl: String?, tracks: List<Track>,
+    state: MainUiState, vm: PlayerViewModel, onWave: () -> Unit) {
+    val color = rememberArtworkColor(coverUrl)
+    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+        listOf(lerp(BgDark, color, 0.28f), BgDark))).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CoverArt(coverUrl, Modifier.size(112.dp), radius = 16)
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Text(trackCount(tracks.size), color = Muted, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { vm.playQueue(tracks, 0) }, enabled = tracks.isNotEmpty()) {
+                Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)); Text("Слушать")
+            }
+            OutlinedButton(onClick = { tracks.forEach { vm.downloadTrack(it) } },
+                enabled = tracks.any { track -> track.id !in state.downloadingIds &&
+                    state.offlineTracks.none { it.id == track.id } }) {
+                Icon(Icons.Default.CloudDownload, null, Modifier.size(18.dp)); Text("Скачать")
+            }
+        }
+        OutlinedButton(onClick = onWave, enabled = tracks.isNotEmpty()) {
+            Icon(Icons.Default.GraphicEq, null, Modifier.size(18.dp))
+            Text("Моя волна по плейлисту", Modifier.padding(start = 8.dp))
         }
     }
 }
@@ -672,7 +698,6 @@ private fun TrackList(tracks: List<Track>, state: MainUiState, vm: PlayerViewMod
         val seen = HashMap<String, Int>()
         tracks.map { track -> val n = seen.getOrDefault(track.id, 0); seen[track.id] = n + 1; "${track.id}:$n" }
     }
-    val downloadedIds = remember(state.offlineTracks) { state.offlineTracks.map { it.id }.toHashSet() }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         header?.let { item(key = "header", contentType = "header") { it() } }
         if (loading && tracks.isEmpty()) item(key = "loading", contentType = "loading") {
@@ -695,7 +720,7 @@ private fun TrackRow(
     featured: Boolean = false
 ) {
     val current = state.currentTrack?.id == track.id
-    val downloaded = state.offlineTracks.any { it.id == track.id }
+    val downloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
     val downloading = track.id in state.downloadingIds
     var menuExpanded by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
@@ -744,19 +769,22 @@ private fun TrackRow(
                     onClick = { menuExpanded = false; vm.enqueue(track) })
                 DropdownMenuItem(text = { Text("Играть следующим") }, leadingIcon = { Icon(Icons.Default.SkipNext, null) },
                     onClick = { menuExpanded = false; vm.enqueue(track, playNext = true) })
-                DropdownMenuItem(text = { Text(if (onDelete != null) "Удалить загрузку" else "Скачать офлайн") },
-                    leadingIcon = { Icon(if (onDelete != null) Icons.Default.Delete else Icons.Default.CloudDownload, null) },
-                    onClick = { menuExpanded = false; if (onDelete != null) onDelete(track) else vm.downloadTrack(track) })
+                DropdownMenuItem(text = { Text(if (downloaded) "Удалить загрузку" else "Скачать офлайн") },
+                    enabled = !downloading,
+                    leadingIcon = { Icon(if (downloaded) Icons.Default.Delete else Icons.Default.CloudDownload, null) },
+                    onClick = {
+                        menuExpanded = false
+                        if (onDelete != null) onDelete(track)
+                        else if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track)
+                    })
                 DropdownMenuItem(text = { Text("Информация о версии") }, leadingIcon = { Icon(Icons.Default.Info, null) },
                     onClick = { menuExpanded = false; showSource = true })
             }
         }
         if (downloading) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), strokeWidth = 2.dp)
         else if (onDelete != null) IconButton(onClick = { onDelete(track) }) { Icon(Icons.Default.Delete, "Удалить загрузку", tint = Muted) }
-        else IconButton(onClick = { vm.downloadTrack(track) }, enabled = !downloaded) {
-            Icon(if (downloaded) Icons.Default.OfflinePin else Icons.Default.CloudDownload,
-                if (downloaded) "Сохранено офлайн" else "Скачать офлайн", tint = if (downloaded) Accent else Muted)
-        }
+        else if (downloaded) Icon(Icons.Default.OfflinePin, "Сохранено офлайн",
+            Modifier.padding(end = 12.dp).size(16.dp), tint = OfflineGreen)
     }
 }
 
@@ -876,7 +904,7 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     val track = state.currentTrack ?: return
     var horizontalDrag by remember(track.id) { mutableFloatStateOf(0f) }
     var verticalDrag by remember(track.id) { mutableFloatStateOf(0f) }
-    Surface(color = Color.Transparent, border = BorderStroke(1.dp, Hairline), shape = RoundedCornerShape(14.dp),
+    Surface(color = CardDark, shape = RoundedCornerShape(16.dp),
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth()
             .semantics { contentDescription = "Открыть плеер" }
             .pointerInput(track.id) {
@@ -884,7 +912,7 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     onDragEnd = { if (verticalDrag < -48.dp.toPx()) onOpen(); verticalDrag = 0f },
                     onDragCancel = { verticalDrag = 0f })
             }.clickable(onClick = onOpen)) {
-        Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Brush.horizontalGradient(listOf(lerp(CardDark, artworkColor, 0.13f), CardDark)))) {
+        Box(Modifier.clip(RoundedCornerShape(16.dp)).background(lerp(CardDark, artworkColor, 0.06f))) {
             Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CoverArt(track.coverUrl, Modifier.size(44.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)
@@ -937,6 +965,7 @@ private fun MiniTrackText(track: Track) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Color, onClose: () -> Unit) {
     val progress by vm.progress.collectAsStateWithLifecycle()
@@ -945,8 +974,15 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     var position by remember(track.id) { mutableFloatStateOf(0f) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
+    var showActions by remember { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    val downloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
+    val downloading = track.id in state.downloadingIds
     val context = LocalContext.current
     val coverScale by animateFloatAsState(if (state.isPlaying) 1f else 0.96f, animationSpec = tween(420, easing = FastOutSlowInEasing), label = "cover-scale")
+    if (showLyrics) AlertDialog(onDismissRequest = { showLyrics = false },
+        title = { Text("Текст трека") }, text = { Text("Текст пока недоступен для этой записи") },
+        confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
     if (showSource) AlertDialog(onDismissRequest = { showSource = false },
         title = { Text("Источник версии") },
         text = { Text("${track.sourceTag.ifBlank { "Без купюр" }}${track.uncensoredUrls.firstOrNull()?.let { " · ${catalogSourceLabel(it).orEmpty()}" }.orEmpty()}") },
@@ -959,7 +995,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(lerp(BgDark, artworkColor, 0.38f), lerp(BgDark, artworkColor, 0.12f), BgDark)))
         .statusBarsPadding().navigationBarsPadding()) {
-        val coverSize = (maxHeight * 0.42f).coerceIn(160.dp, 360.dp)
+        val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             var headerDrag by remember(track.id) { mutableFloatStateOf(0f) }
@@ -969,23 +1005,51 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     onDragCancel = { headerDrag = 0f })
             }, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Закрыть плеер", tint = Ink) }
-                if (track.isUncensored) Surface(color = lerp(CardDark, artworkColor, 0.22f), shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.clickable { showSource = true }) {
-                    Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Shield, null, tint = Ink, modifier = Modifier.size(16.dp))
-                        Text("Без купюр", Modifier.padding(start = 6.dp), color = Ink, style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = {
+                    when {
+                        state.isWaveQueue -> vm.selectTab(AppTab.WAVE)
+                        state.playbackSource == "Без купюр" -> vm.selectTab(AppTab.UNCENSORED)
+                        else -> vm.selectTab(AppTab.MY)
                     }
-                } else Text("Сейчас играет", color = Ink, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.weight(1f))
+                    onClose()
+                }, modifier = Modifier.weight(1f)) {
+                    Text(if (state.isWaveQueue) "Моя волна" else state.playbackSource,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink)
+                }
                 IconButton(onClick = { showQueue = !showQueue }) { Icon(Icons.Default.QueueMusic, "Очередь воспроизведения", tint = if (showQueue) Ink else Muted) }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             CoverArt(track.coverUrl, Modifier.widthIn(max = coverSize).fillMaxWidth().aspectRatio(1f)
                 .graphicsLayer { scaleX = coverScale; scaleY = coverScale }
                 .shadow(24.dp, RoundedCornerShape(20.dp)), radius = 20)
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
             Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.originalYandexTrackId ?: track.id}")
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(send, "Поделиться треком")) }
+                }) {
+                    Icon(Icons.Default.Share, null, Modifier.size(16.dp))
+                    Text("Поделиться", Modifier.padding(start = 8.dp))
+                }
+                Box {
+                    IconButton(onClick = { showActions = true }) { Icon(Icons.Default.MoreVert, "Действия с треком") }
+                    DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                        DropdownMenuItem(text = { Text("Моя волна по треку") }, onClick = { showActions = false; vm.startTrackWave(track) })
+                        DropdownMenuItem(text = { Text(if (downloaded) "Удалить офлайн" else "Скачать офлайн") },
+                            enabled = !downloading, onClick = {
+                                showActions = false
+                                if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track)
+                            })
+                        DropdownMenuItem(text = { Text("Добавить в очередь") }, onClick = { showActions = false; vm.enqueue(track) })
+                        DropdownMenuItem(text = { Text("Информация о версии") }, onClick = { showActions = false; showSource = true })
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             PlaybackScrubber(value = if (scrubbing) position else progress.positionMs.toFloat().coerceIn(0f, progress.durationMs.coerceAtLeast(1).toFloat()),
                 onValueChange = { scrubbing = true; position = it },
@@ -998,9 +1062,9 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = vm::toggleShuffle) {
-                    Icon(Icons.Default.Shuffle, "Перемешивание", tint = if (state.shuffleEnabled) Ink else Ink.copy(alpha = 0.55f))
-                }
+                if (state.isWaveQueue) IconButton(onClick = vm::dislikeWaveTrack) {
+                    Icon(Icons.Default.ThumbDown, "Дизлайк", tint = Muted)
+                } else Spacer(Modifier.size(48.dp))
                 val canPrevious = state.currentIndex > 0 || progress.positionMs > 0
                 IconButton(onClick = vm::playPrevious, enabled = canPrevious, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.SkipPrevious, "Предыдущий трек", Modifier.size(32.dp),
@@ -1017,36 +1081,36 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     Icon(Icons.Default.SkipNext, "Следующий трек", Modifier.size(32.dp),
                         tint = Ink.copy(alpha = if (canNext) 1f else 0.35f))
                 }
-                IconButton(onClick = vm::cycleRepeat) {
-                    Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                        when (state.repeatMode) { Player.REPEAT_MODE_ONE -> "Повтор трека"; Player.REPEAT_MODE_ALL -> "Повтор очереди"; else -> "Повтор выключен" },
-                        tint = Ink.copy(alpha = if (state.repeatMode == Player.REPEAT_MODE_OFF) 0.55f else 1f))
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { vm.toggleLike(track) }, enabled = state.account != null) {
-                    Icon(if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Мне нравится", tint = if (track.isLiked) Accent else Muted)
-                }
-                IconButton(onClick = { vm.downloadTrack(track) }, enabled = !track.isDownloaded && track.id !in state.downloadingIds) {
-                    if (track.id in state.downloadingIds) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(if (track.isDownloaded) Icons.Default.OfflinePin else Icons.Default.CloudDownload, "Скачать трек", tint = Muted)
-                }
-                IconButton(onClick = { showQueue = !showQueue }) { Icon(Icons.Default.QueueMusic, "Очередь · ${state.currentQueue.size}", tint = Muted) }
-                IconButton(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.id}") }
-                    runCatching { context.startActivity(Intent.createChooser(send, "Поделиться треком")) }
-                }) { Icon(Icons.Default.Share, "Поделиться треком", tint = Muted) }
-                IconButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://music.yandex.ru/track/${track.id}"))) } }) {
-                    Icon(Icons.Default.OpenInNew, "Открыть в Яндекс Музыке", tint = Muted)
+                    Icon(if (track.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        "Мне нравится", tint = if (track.isLiked) Accent else Muted)
                 }
             }
-            TextButton(onClick = { vm.startTrackWave(track) }) { Text("Моя волна по треку") }
-            if (track.originalYandexTrackId != null) TextButton(onClick = vm::dislikeWaveTrack) { Text("Не нравится") }
-            Text("${state.currentIndex + 1} из ${state.currentQueue.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
-            if (showQueue) {
-                SectionTitle("Очередь воспроизведения")
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = state.repeatMode != Player.REPEAT_MODE_OFF, onClick = vm::cycleRepeat,
+                    label = { Text(if (state.repeatMode == Player.REPEAT_MODE_ONE) "Повтор · 1" else "Повтор") },
+                    shape = RoundedCornerShape(50))
+                FilterChip(selected = state.shuffleEnabled, onClick = vm::toggleShuffle,
+                    label = { Text("Перемешать") }, shape = RoundedCornerShape(50))
+                AssistChip(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
+                    enabled = !downloading, shape = RoundedCornerShape(50),
+                    label = { Text(if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Скачать") })
+                AssistChip(onClick = { showLyrics = true }, label = { Text("Текст") }, shape = RoundedCornerShape(50))
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+    if (showQueue) {
+        ModalBottomSheet(onDismissRequest = { showQueue = false }, containerColor = BgDark) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Очередь воспроизведения", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text("${(state.currentIndex + 1).coerceAtLeast(0)} из ${state.currentQueue.size}",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
                 if (state.currentQueue.isEmpty()) EmptyState("Очередь пуста", "Выберите трек в каталоге")
-                else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                else LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(bottom = 24.dp)) {
                     itemsIndexed(state.currentQueue, key = { index, item -> "queue:${item.id}:$index" }) { index, item ->
                         val threshold = with(LocalDensity.current) { 48.dp.toPx() }
                         var dragDistance by remember(index) { mutableFloatStateOf(0f) }
@@ -1074,8 +1138,6 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                         }
                     }
                 }
-            }
-            Spacer(Modifier.height(24.dp))
         }
     }
 }

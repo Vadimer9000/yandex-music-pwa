@@ -35,6 +35,7 @@ private val LightPalette = MusicPalette(
     text = Color(0xFF17171B), accent = Color(0xFF17171B)
 )
 internal val LocalMusicPalette = staticCompositionLocalOf { DarkPalette }
+internal val OfflineGreen = Color(0xFF42B883)
 
 internal val Accent: Color @Composable get() = LocalMusicPalette.current.accent
 internal val BgDark: Color @Composable get() = LocalMusicPalette.current.background

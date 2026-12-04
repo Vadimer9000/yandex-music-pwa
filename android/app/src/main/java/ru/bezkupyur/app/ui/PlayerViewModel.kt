@@ -72,6 +72,8 @@ data class MainUiState(
     val currentIndex: Int = -1,
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
+    val isWaveQueue: Boolean = false,
+    val playbackSource: String = "Без купюр",
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val isLoadingTrack: Boolean = false,
@@ -221,6 +223,7 @@ class PlayerViewModel @JvmOverloads constructor(
         _progress.value = PlaybackProgress(ctrl.currentPosition.coerceAtLeast(0),
             ctrl.duration.takeIf { it > 0 } ?: current?.durationMs ?: 0)
         _state.update { it.copy(currentQueue = queue, currentIndex = ctrl.currentMediaItemIndex,
+            isWaveQueue = ctrl.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true,
             currentTrack = current, positionMs = ctrl.currentPosition.coerceAtLeast(0),
             durationMs = ctrl.duration.takeIf { d -> d > 0 } ?: current?.durationMs ?: 0,
             shuffleEnabled = ctrl.shuffleModeEnabled, repeatMode = ctrl.repeatMode, historyTracks = history,
@@ -622,11 +625,21 @@ class PlayerViewModel @JvmOverloads constructor(
             return
         }
         val selected = decorateTrack(playableQueue[playableIndex])
-        val wave = queue === _state.value.waveTracks
+        val continuingQueue = queue === _state.value.currentQueue
+        val wave = queue === _state.value.waveTracks || (continuingQueue && _state.value.isWaveQueue)
         if (wave) feedback("radioStarted")
         val startPosition = startPositionMs.coerceAtLeast(0L)
         _progress.value = PlaybackProgress(startPosition, selected.durationMs)
         _state.update { it.copy(currentQueue = playableQueue, currentIndex = playableIndex, currentTrack = selected,
+            isWaveQueue = wave,
+            playbackSource = when {
+                wave -> "Моя волна"
+                continuingQueue -> it.playbackSource
+                queue === it.playlistTracks -> it.selectedPlaylist?.title ?: "Плейлист"
+                queue === it.likedTracks -> "Мне нравится"
+                selected.isUncensored -> "Без купюр"
+                else -> "Медиатека"
+            },
             isLoadingTrack = true, positionMs = startPosition, durationMs = selected.durationMs) }
         playbackJob = viewModelScope.launch {
             cancellableResult {
