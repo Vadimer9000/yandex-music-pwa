@@ -49,23 +49,23 @@ internal fun dominantArtworkColor(bitmap: Bitmap): Int {
 internal fun rememberArtworkColor(url: String?): Color {
     val context = LocalContext.current
     // A new URL starts with a neutral scrim, including failures and missing artwork.
-    val target by produceState(NeutralArtwork, url) {
-        value = NeutralArtwork
-        if (url.isNullOrBlank()) return@produceState
-        artworkColors.get(url)?.let { value = Color(it); return@produceState }
+    var target by remember(url) { mutableStateOf(NeutralArtwork) }
+    LaunchedEffect(url) {
+        if (url.isNullOrBlank()) return@LaunchedEffect
+        artworkColors.get(url)?.let { target = Color(it); return@LaunchedEffect }
         try {
             val result = SingletonImageLoader.get(context).execute(
                 ImageRequest.Builder(context).data(url).size(64).allowHardware(false).build())
             if (result is SuccessResult) {
                 val color = withContext(Dispatchers.Default) { dominantArtworkColor(result.image.toBitmap()) }
                 artworkColors.put(url, color)
-                value = Color(color)
+                target = Color(color)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // A cover is optional: playback and navigation must keep working offline.
-            value = NeutralArtwork
+            target = NeutralArtwork
         }
     }
     return animateColorAsState(target, tween(450), label = "artwork tint").value
