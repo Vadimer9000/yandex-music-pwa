@@ -1030,6 +1030,7 @@ private fun TrackRow(
     val downloading = track.id in state.downloadingIds
     var menuExpanded by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
+    var showLyrics by remember(track.id) { mutableStateOf(false) }
     var swipeOffset by remember(track.id) { mutableFloatStateOf(0f) }
     var swipeDirection by remember(track.id) { mutableIntStateOf(0) }
     val swipeThreshold = with(LocalDensity.current) { 56.dp.toPx() }
@@ -1052,6 +1053,10 @@ private fun TrackRow(
                 if (source != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source))) }
             }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Источник базы") }
         }, dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
+    if (showLyrics) AlertDialog(onDismissRequest = { showLyrics = false },
+        title = { Text("Текст трека") }, text = { LyricsContent(state) },
+        confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
+    LaunchedEffect(track.id, showLyrics) { if (showLyrics) vm.loadLyrics(track) }
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(rowShape)
         .background(when {
             swipeDirection > 0 -> OfflineGreen.copy(alpha = 0.18f * swipeProgress)
@@ -1110,7 +1115,10 @@ private fun TrackRow(
                 if (menuExpanded) TrackActionSheet(track, state, vm, onDismiss = { menuExpanded = false },
                     onDownload = { if (onDelete != null) onDelete(track) else if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
                     onSource = { showSource = true }, onArtist = { vm.openArtist(SearchArtist(it)) },
-                    onAlbum = { vm.openAlbum(SearchAlbum(it)) }, onLyrics = {})
+                    onAlbum = { vm.openAlbum(SearchAlbum(it)) }, onLyrics = {
+                        vm.loadLyrics(track)
+                        showLyrics = true
+                    })
             }
             if (downloading) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), strokeWidth = 2.dp)
             else if (onDelete != null) IconButton(onClick = { onDelete(track) }) { Icon(Icons.Default.Delete, "Удалить загрузку", tint = Muted) }
@@ -1352,7 +1360,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
         contrastSafeArtworkColor(artworkColor, darkSurface)
     }
     if (showLyrics) AlertDialog(onDismissRequest = { showLyrics = false },
-        title = { Text("Текст трека") }, text = { Text("Текст пока недоступен для этой записи") },
+        title = { Text("Текст трека") }, text = { LyricsContent(state) },
         confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
     if (showArtistPicker) AlertDialog(onDismissRequest = { showArtistPicker = false },
         title = { Text("Выберите исполнителя") },
@@ -1404,7 +1412,10 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp)
-                        .clickable(enabled = track.artistRefs.isNotEmpty()) { showArtistPicker = true }, color = Muted,
+                        .clickable(enabled = track.artistRefs.isNotEmpty()) {
+                            if (track.artistRefs.size == 1) onOpenArtist(track.artistRefs.first())
+                            else showArtistPicker = true
+                        }, color = Muted,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Box {
@@ -1412,7 +1423,10 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     if (showActions) TrackActionSheet(track, state, vm, onDismiss = { showActions = false },
                         onDownload = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
                         onSource = { showSource = true }, onArtist = { onOpenArtist(it) },
-                        onAlbum = { vm.openAlbum(SearchAlbum(it)) }, onLyrics = { showLyrics = true })
+                        onAlbum = { vm.openAlbum(SearchAlbum(it)); onClose() }, onLyrics = {
+                            vm.loadLyrics(track)
+                            showLyrics = true
+                        })
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -1490,7 +1504,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted),
                     border = BorderStroke(1.dp, Hairline),
                     label = { Text(if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Скачать") })
-                AssistChip(onClick = { showLyrics = true }, label = { Text("Текст") }, shape = RoundedCornerShape(50),
+                AssistChip(onClick = { vm.loadLyrics(track); showLyrics = true }, label = { Text("Текст") }, shape = RoundedCornerShape(50),
                     colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted),
                     border = BorderStroke(1.dp, Hairline))
                 AssistChip(onClick = shareTrack, label = { Text("Поделиться") },
@@ -1514,7 +1528,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     itemsIndexed(state.currentQueue, key = { index, item -> "queue:${item.id}:$index" }) { index, item ->
                         val threshold = with(LocalDensity.current) { 48.dp.toPx() }
                         var dragDistance by remember(index) { mutableFloatStateOf(0f) }
-                        Row(Modifier.fillMaxWidth().background(if (index == state.currentIndex) CardDark else Color.Transparent)
+            val isCurrent = index == state.currentIndex
+            Row(Modifier.fillMaxWidth().background(if (isCurrent) lerp(CardDark, Accent, 0.12f) else Color.Transparent)
                             .clickable { vm.selectQueueItem(index) }.padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.DragHandle, "Удерживайте, чтобы переместить", tint = Muted,
                                 modifier = Modifier.size(40.dp).pointerInput(index, state.currentQueue.size) {
@@ -1531,7 +1546,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                                 })
                             CoverArt(item.coverUrl, Modifier.size(40.dp))
                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (index == state.currentIndex) Ink else Muted)
+                                Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    color = if (isCurrent) Ink else Muted, fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal)
                                 Text(item.artists, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, style = MaterialTheme.typography.bodySmall)
                             }
                             IconButton(onClick = { vm.removeQueueItem(index) }) { Icon(Icons.Default.Close, "Убрать из очереди", tint = Muted) }
@@ -1541,6 +1557,25 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
         }
     }
 }
+
+@Composable
+private fun LyricsContent(state: MainUiState) {
+    when {
+        state.lyricsLoading -> Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        }
+        state.lyricsText != null -> Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            Text(plainLyrics(state.lyricsText), style = MaterialTheme.typography.bodyMedium)
+        }
+        else -> Text(state.lyricsError ?: "Текст для этой записи не найден")
+    }
+}
+
+private fun plainLyrics(value: String): String = value
+    .lineSequence()
+    .map { line -> line.replace(Regex("\\[(?:\\d{2}:)?\\d{2}:\\d{2}(?:[.:]\\d{1,3})?]"), "").trim() }
+    .filter(String::isNotBlank)
+    .joinToString("\n")
 
 @Composable
 private fun PlayerPlayPauseIcon(isPlaying: Boolean, description: String, modifier: Modifier = Modifier) {

@@ -108,6 +108,11 @@ data class MainUiState(
     val hasPreviousTrack: Boolean = false,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val lyricsTrackId: String? = null,
+    val lyricsText: String? = null,
+    val lyricsFormat: String? = null,
+    val lyricsLoading: Boolean = false,
+    val lyricsError: String? = null,
     val isLoadingTrack: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -133,6 +138,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var artistAlbumsJob: Job? = null
     private var catalogSearchJob: Job? = null
     private var metadataJob: Job? = null
+    private var lyricsJob: Job? = null
     private val authStore = AuthStore(application)
     private val settingsStore = SettingsStore(application)
     private val catalog = UncensoredCatalog(application, api.client)
@@ -1008,6 +1014,49 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
+    /** Loads lyrics for the selected track without making the player wait for the request. */
+    fun loadLyrics(track: Track) {
+        val trackId = (track.originalYandexTrackId ?: track.id).takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+        val token = authStore.token?.takeUnless { _state.value.settings.offlineMode }
+        if (trackId == null) {
+            lyricsJob?.cancel()
+            _state.update { it.copy(lyricsTrackId = null, lyricsText = null, lyricsFormat = null,
+                lyricsLoading = false, lyricsError = "Для этой записи текст недоступен") }
+            return
+        }
+        if (token == null) {
+            lyricsJob?.cancel()
+            _state.update { it.copy(lyricsTrackId = trackId, lyricsText = null, lyricsFormat = null,
+                lyricsLoading = false, lyricsError = if (_state.value.settings.offlineMode)
+                    "Текст недоступен в офлайн-режиме" else "Войдите в аккаунт, чтобы открыть текст") }
+            return
+        }
+        val current = _state.value
+        if (current.lyricsTrackId == trackId && (current.lyricsLoading || current.lyricsText != null)) return
+        lyricsJob?.cancel()
+        _state.update { it.copy(lyricsTrackId = trackId, lyricsText = null, lyricsFormat = null,
+            lyricsLoading = true, lyricsError = null) }
+        lyricsJob = viewModelScope.launch {
+            cancellableResult { api.getTrackLyrics(token, trackId, format = "LRC") }
+                .onSuccess { lyrics ->
+                    _state.update { state ->
+                        if (state.lyricsTrackId != trackId) state
+                        else if (lyrics == null || lyrics.text.isBlank()) state.copy(
+                            lyricsLoading = false, lyricsError = "Текст для этой записи не найден")
+                        else state.copy(lyricsText = lyrics.text, lyricsFormat = lyrics.format,
+                            lyricsLoading = false, lyricsError = null)
+                    }
+                }
+                .onFailure { error ->
+                    if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
+                    _state.update { state ->
+                        if (state.lyricsTrackId != trackId) state else state.copy(
+                            lyricsLoading = false, lyricsError = "Не удалось загрузить текст")
+                    }
+                }
+        }
+    }
+
     fun enqueue(track: Track, playNext: Boolean = false) {
         if (_state.value.settings.offlineMode && !offlineStore.isDownloaded(track.id)) {
             _state.update { it.copy(statusMessage = "В офлайн-режиме доступны только сохранённые треки") }
@@ -1216,6 +1265,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        lyricsJob?.cancel()
         playerListener?.let { mediaController?.removeListener(it) }
         controllerReady.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
