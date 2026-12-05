@@ -36,6 +36,7 @@ import ru.bezkupyur.app.data.PlaylistItem
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.ListeningStore
 import ru.bezkupyur.app.data.rankArtistTracks
+import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.data.SearchPage
 import ru.bezkupyur.app.data.SearchSection
@@ -75,6 +76,8 @@ data class MainUiState(
     val selectedArtist: SearchArtist? = null,
     val selectedAlbum: SearchAlbum? = null,
     val albumTracks: List<Track> = emptyList(),
+    val albumVolumes: List<AlbumVolume> = emptyList(),
+    val albumLikeLoading: Boolean = false,
     val albumLoading: Boolean = false,
     val albumError: String? = null,
     val artistTracks: List<Track> = emptyList(),
@@ -145,6 +148,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var artistSimilarJob: Job? = null
     private var artistLikeJob: Job? = null
     private var albumJob: Job? = null
+    private var albumLikeJob: Job? = null
     private var artistAlbumsJob: Job? = null
     private var catalogSearchJob: Job? = null
     private var metadataJob: Job? = null
@@ -677,7 +681,9 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun closeAlbum() {
         albumJob?.cancel()
-        _state.update { it.copy(selectedAlbum = null, albumTracks = emptyList(), albumLoading = false, albumError = null) }
+        albumLikeJob?.cancel()
+        _state.update { it.copy(selectedAlbum = null, albumTracks = emptyList(), albumVolumes = emptyList(),
+            albumLikeLoading = false, albumLoading = false, albumError = null) }
     }
 
     fun openAlbum(album: SearchAlbum) {
@@ -690,13 +696,49 @@ class PlayerViewModel @JvmOverloads constructor(
             return
         }
         albumJob = viewModelScope.launch {
-            cancellableResult { api.getAlbumOverview(token, album.ref) }.onSuccess { overview ->
+            cancellableResult {
+                // A collection error must not prevent listening to the album itself.
+                val liked = cancellableResult {
+                    authStore.uid?.let { album.ref.id in api.getLikedAlbumIds(token, it) }
+                }.getOrElse { error ->
+                    if (error is AuthenticationExpiredException) throw error
+                    null
+                } ?: album.isLiked
+                api.getAlbumOverview(token, album.ref, if (liked) setOf(album.ref.id) else emptySet())
+            }.onSuccess { overview ->
                 _state.update { it.copy(selectedAlbum = overview.album, albumTracks = overview.tracks.map(::decorateTrack),
-                    albumLoading = false) }
+                    albumVolumes = overview.volumes, albumLoading = false) }
             }.onFailure { error ->
                 _state.update { it.copy(albumLoading = false, albumError = "Не удалось загрузить альбом") }
                 if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
             }
+        }
+    }
+
+    fun toggleAlbumLike() {
+        val album = _state.value.selectedAlbum ?: return
+        val token = authStore.token ?: run {
+            _state.update { it.copy(statusMessage = "Войдите в аккаунт, чтобы отметить альбом") }
+            return
+        }
+        val uid = authStore.uid ?: return
+        if (_state.value.settings.offlineMode || _state.value.albumLoading || albumLikeJob?.isActive == true) return
+        val liked = !album.isLiked
+        _state.update { it.copy(selectedAlbum = album.copy(isLiked = liked), albumLikeLoading = true) }
+        albumLikeJob = viewModelScope.launch {
+            cancellableResult { api.setAlbumLike(token, uid, album.ref.id, liked) }.onSuccess {
+                _state.update { state -> state.copy(
+                    searchAlbums = state.searchAlbums.map { if (it.ref == album.ref) it.copy(isLiked = liked) else it },
+                    artistAlbums = state.artistAlbums.map { if (it.ref == album.ref) it.copy(isLiked = liked) else it }) }
+            }.onFailure { error ->
+                _state.update { state ->
+                    if (state.selectedAlbum?.ref != album.ref) state else state.copy(
+                        selectedAlbum = state.selectedAlbum?.copy(isLiked = album.isLiked),
+                        statusMessage = "Не удалось изменить отметку альбома")
+                }
+                if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
+            }
+            _state.update { it.copy(albumLikeLoading = false) }
         }
     }
 

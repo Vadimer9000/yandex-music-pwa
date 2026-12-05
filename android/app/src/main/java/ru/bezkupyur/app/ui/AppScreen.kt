@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -82,6 +83,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.delay
+import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.SearchAlbum
@@ -970,6 +972,17 @@ private fun SearchAlbumRow(album: SearchAlbum, onClick: () -> Unit) {
 @Composable
 private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
     val album = state.selectedAlbum ?: return
+    val context = LocalContext.current
+    var query by rememberSaveable(album.ref.id) { mutableStateOf("") }
+    val matchingIndices = remember(state.albumTracks, query) {
+        val search = query.trim()
+        state.albumTracks.indices.filter { index ->
+            val track = state.albumTracks[index]
+            search.isBlank() || track.title.contains(search, ignoreCase = true) ||
+                track.artists.contains(search, ignoreCase = true)
+        }.toSet()
+    }
+    val albumQueue = state.currentQueue.map { it.id } == state.albumTracks.map { it.id }
     LazyColumn(Modifier.fillMaxSize().testTag("album-screen"), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "album-header") {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -978,22 +991,68 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 16.dp).semantics { heading() })
                 album.artists.forEach { artist ->
-                    TextButton(onClick = { vm.openArtist(SearchArtist(artist)) }) { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    TextButton(onClick = { vm.openArtist(SearchArtist(artist)) },
+                        modifier = Modifier.testTag("album-artist:${artist.id}")) {
+                        Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                Text(album.year?.toString() ?: "Год выпуска неизвестен", color = Muted)
-                Button(onClick = { vm.playAlbumTracks() }, enabled = state.albumTracks.isNotEmpty(),
-                    modifier = Modifier.padding(top = 12.dp).testTag("album-play")) { Text("Слушать альбом") }
+                Text(album.year?.toString() ?: "Год выпуска неизвестен", color = Muted,
+                    modifier = Modifier.testTag("album-year"))
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { vm.playAlbumTracks() }, enabled = state.albumTracks.isNotEmpty(),
+                        modifier = Modifier.weight(1f).testTag("album-play")) {
+                        Text("Слушать альбом", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = vm::toggleAlbumLike,
+                        enabled = !state.albumLoading && !state.albumLikeLoading && !state.settings.offlineMode,
+                        modifier = Modifier.testTag("album-like")) {
+                        Icon(if (album.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            if (album.isLiked) "Убрать из любимых альбомов" else "Добавить в любимые альбомы",
+                            tint = if (album.isLiked) Accent else Muted)
+                    }
+                    IconButton(onClick = {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/album/${album.ref.id}")
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(send, "Поделиться альбомом")) }
+                    }, modifier = Modifier.testTag("album-share")) {
+                        Icon(Icons.Default.Share, "Поделиться альбомом", tint = Muted)
+                    }
+                }
             }
+        }
+        item(key = "album-search") {
+            OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                label = { Text("Найти трек в альбоме") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("album-track-search"))
         }
         if (state.albumLoading) item(key = "album-loading") { LoadingTracks() }
         state.albumError?.let { error ->
             item(key = "album-error") { SearchErrorRow(error) { vm.openAlbum(album) } }
         }
-        itemsIndexed(state.albumTracks, key = { index, _ -> "album-track:$index" }) { index, track ->
-            TrackRow(track, state, vm, onPlay = { vm.playAlbumTracks(index) })
+        // Track data stays in the flat API queue; volumes supply disc boundaries and numbering.
+        val volumes = state.albumVolumes.ifEmpty { listOf(AlbumVolume(1, state.albumTracks)) }
+        var offset = 0
+        volumes.forEachIndexed { discIndex, volume ->
+            val start = offset
+            offset += volume.tracks.size
+            val indices = (start until offset).filter { it in matchingIndices }
+            if (indices.isNotEmpty() && volumes.size > 1) item(key = "album-disc:$discIndex") {
+                SectionTitle("Диск ${volume.number}")
+            }
+            items(indices, key = { "album-track:$it" }) { index ->
+                val track = state.albumTracks[index]
+                TrackRow(track, state, vm, onPlay = { vm.playAlbumTracks(index) },
+                    trackNumber = index - start + 1,
+                    currentOverride = if (albumQueue) state.currentIndex == index else state.currentTrack?.id == track.id,
+                    modifier = Modifier.testTag("album-track:$index"))
+            }
         }
         if (!state.albumLoading && state.albumError == null && state.albumTracks.isEmpty()) {
             item(key = "album-empty") { EmptyState("Треков пока нет", "В альбоме нет доступных треков") }
+        } else if (!state.albumLoading && state.albumError == null && matchingIndices.isEmpty()) {
+            item(key = "album-no-matches") { EmptyState("Треков не найдено", "Измените запрос") }
         }
     }
 }
@@ -1170,9 +1229,12 @@ private fun TrackRow(
     vm: PlayerViewModel,
     onPlay: () -> Unit,
     onDelete: ((Track) -> Unit)? = null,
-    featured: Boolean = false
+    featured: Boolean = false,
+    trackNumber: Int? = null,
+    currentOverride: Boolean? = null,
+    modifier: Modifier = Modifier
 ) {
-    val current = state.currentTrack?.id == track.id
+    val current = currentOverride ?: (state.currentTrack?.id == track.id)
     val downloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
     val downloading = track.id in state.downloadingIds
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1204,7 +1266,7 @@ private fun TrackRow(
         title = { Text("Текст трека") }, text = { LyricsContent(state) },
         confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
     LaunchedEffect(track.id, showLyrics) { if (showLyrics) vm.loadLyrics(track) }
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(rowShape)
+    Box(modifier.semantics { selected = current }.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(rowShape)
         .background(when {
             swipeDirection > 0 -> OfflineGreen.copy(alpha = 0.18f * swipeProgress)
             swipeDirection < 0 -> Accent.copy(alpha = 0.16f * swipeProgress)
@@ -1237,7 +1299,11 @@ private fun TrackRow(
             .clip(rowShape).background(if (current) CardDark else Color.Transparent)
             .clickable(onClick = onPlay).padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            CoverArt(track.coverUrl, Modifier.size(if (featured) 60.dp else 48.dp), radius = if (featured) 12 else 8)
+            if (trackNumber != null) Text(trackNumber.toString(),
+                modifier = Modifier.width(32.dp).testTag("track-number"),
+                color = if (current) Accent else Muted, maxLines = 1,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+            else CoverArt(track.coverUrl, Modifier.size(if (featured) 60.dp else 48.dp), radius = if (featured) 12 else 8)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(track.title, color = if (current) Accent else Ink,
                     style = if (featured) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,

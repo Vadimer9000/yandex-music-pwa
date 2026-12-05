@@ -3,6 +3,7 @@ package ru.bezkupyur.app
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,7 +28,7 @@ class ExpandedSearchSmokeTest {
 
     @After fun clearViewModel() { compose.runOnIdle { store.clear() } }
 
-    private fun render(state: () -> MainUiState) {
+    private fun render(state: (MainUiState) -> MainUiState) {
         compose.setContent {
             val vm = androidx.lifecycle.viewmodel.compose.viewModel<PlayerViewModel>(
                 viewModelStoreOwner = object : androidx.lifecycle.ViewModelStoreOwner {
@@ -39,7 +40,7 @@ class ExpandedSearchSmokeTest {
                         return PlayerViewModel(ApplicationProvider.getApplicationContext<Application>(), autoStart = false) as T
                     }
                 })
-            MusicTheme { Box(Modifier.requiredWidth(320.dp)) { AppScreen(state(), vm) } }
+            MusicTheme { Box(Modifier.requiredWidth(320.dp)) { AppScreen(state(vm.state.collectAsState().value), vm) } }
         }
     }
 
@@ -90,6 +91,7 @@ class ExpandedSearchSmokeTest {
             selectedAlbum = SearchAlbum(AlbumRef(id = "album", title = "Альбом")), albumLoading = true))
         render { state.value }
         compose.onNodeWithTag("album-play").assertIsNotEnabled()
+        compose.onNodeWithTag("album-like").assertIsNotEnabled()
         compose.onNodeWithText("Треков пока нет").assertDoesNotExist()
         compose.runOnIdle {
             state.value = state.value.copy(albumLoading = false, albumError = "Ошибка альбома")
@@ -99,6 +101,74 @@ class ExpandedSearchSmokeTest {
         compose.runOnIdle { state.value = state.value.copy(albumError = null) }
         compose.onNodeWithText("Треков пока нет").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("album-play").assertIsNotEnabled()
+    }
+
+    @Test fun albumArtistLinkNavigatesWithRealViewModelWithoutAccount() {
+        val artist = ArtistRef(id = "7", name = "Исполнитель альбома")
+        val album = SearchAlbum(AlbumRef(id = "55", title = "Релиз"), artists = listOf(artist))
+        render { live ->
+            if (live.selectedAlbum != null || live.selectedArtist != null) live
+            else live.copy(activeTab = AppTab.SEARCH, searchQuery = "Релиз", searchAlbums = listOf(album))
+        }
+        selectSearchTab(3)
+        compose.onNodeWithTag("album-card:55").performClick()
+        compose.onNodeWithTag("album-screen").assertExists()
+        compose.onNodeWithTag("album-artist:7").performClick()
+        compose.onNodeWithTag("artist-screen").assertExists()
+        compose.onNodeWithTag("album-screen").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Назад к результатам поиска").performClick()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Поиск")
+        selectSearchTab(3)
+        compose.onNodeWithTag("album-card:55").assertExists()
+    }
+
+    @Test fun albumVolumesSearchAndSharedTrackMenuKeepOriginalPositions() {
+        val artist = ArtistRef(id = "7", name = "Очень длинное имя исполнителя альбома")
+        val album = SearchAlbum(AlbumRef(id = "55", title = "Очень длинное название многодискового альбома"),
+            artists = listOf(artist), year = 2025, isLiked = true)
+        val repeated = Track("1", "Повторяющаяся запись", artist.name, 183000,
+            artistRefs = listOf(artist), albumRefs = listOf(album.ref))
+        val target = Track("2", "Нужная песня", artist.name, 183000)
+        val tracks = listOf(repeated, target, repeated)
+        render { MainUiState(selectedAlbum = album, albumTracks = tracks,
+            albumVolumes = listOf(AlbumVolume(1, tracks.take(2)), AlbumVolume(2, tracks.takeLast(1))),
+            currentTrack = repeated, currentQueue = tracks, currentIndex = 2) }
+
+        fun scroll(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+            compose.onNodeWithTag("album-screen").performScrollToNode(matcher)
+            return compose.onNode(matcher).performScrollTo()
+        }
+        compose.onNodeWithTag("album-year").assertTextEquals("2025")
+        compose.onNodeWithTag("album-artist:7").assertExists()
+        compose.onNodeWithTag("album-like").assertContentDescriptionEquals("Убрать из любимых альбомов")
+        compose.onNodeWithTag("album-share").assertHasClickAction()
+        scroll(hasText("Диск 1")).assertIsDisplayed()
+        scroll(hasTestTag("album-track:0")).assertIsNotSelected()
+        scroll(hasTestTag("album-track:1")).assertIsNotSelected()
+        compose.onNode(hasTestTag("track-number") and hasAnyAncestor(hasTestTag("album-track:1")),
+            useUnmergedTree = true).assertTextEquals("2")
+        scroll(hasText("Диск 2")).assertIsDisplayed()
+        scroll(hasTestTag("album-track:2")).assertIsSelected()
+        compose.onNode(hasTestTag("track-number") and hasAnyAncestor(hasTestTag("album-track:2")),
+            useUnmergedTree = true).assertTextEquals("1")
+        compose.onNode(hasContentDescription("Действия с треком") and hasAnyAncestor(hasTestTag("album-track:2")))
+            .performClick()
+        compose.onNodeWithText("Перейти к исполнителю").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Перейти к альбому").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Играть следующим").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Закрыть", useUnmergedTree = true).performScrollTo().performClick()
+
+        scroll(hasTestTag("album-track-search")).performTextInput("Нужная")
+        scroll(hasTestTag("album-track:1")).assertIsDisplayed()
+        compose.onNode(hasTestTag("track-number") and hasAnyAncestor(hasTestTag("album-track:1")),
+            useUnmergedTree = true).assertTextEquals("2")
+        compose.onNodeWithTag("album-track:0").assertDoesNotExist()
+        compose.onNodeWithTag("album-track:2").assertDoesNotExist()
+        compose.onNodeWithText("Диск 2").assertDoesNotExist()
+        scroll(hasTestTag("album-track-search")).performTextReplacement("нет совпадений")
+        scroll(hasText("Треков не найдено")).assertIsDisplayed()
+        scroll(hasTestTag("album-track-search")).performTextClearance()
+        scroll(hasTestTag("album-track:2")).assertIsSelected()
     }
 
     @Test fun artistLastTrackRemainsAboveMiniPlayerAtNarrowWidth() {
@@ -166,6 +236,7 @@ class ExpandedSearchSmokeTest {
             artistTracks = if (album) emptyList() else tracks.take(5),
             artistAllTracks = if (album) emptyList() else tracks,
             albumTracks = if (album) tracks else emptyList(),
+            albumVolumes = if (album) listOf(AlbumVolume(1, tracks.take(15)), AlbumVolume(2, tracks.drop(15))) else emptyList(),
             currentTrack = tracks.first(), currentQueue = tracks, currentIndex = 0) }
         compose.onNodeWithTag(if (album) "album-screen" else "artist-screen")
             .performScrollToNode(hasText("Трек 30"))
