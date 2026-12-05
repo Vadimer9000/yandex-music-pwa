@@ -45,6 +45,7 @@ import ru.bezkupyur.app.data.YandexMusicApi
 import ru.bezkupyur.app.player.PlaybackService
 import ru.bezkupyur.app.player.toMediaItem
 import ru.bezkupyur.app.player.toTrack
+import ru.bezkupyur.app.player.withPlayNextRequest
 import ru.bezkupyur.app.player.WAVE_QUEUE
 import ru.bezkupyur.app.data.DurationCache
 import ru.bezkupyur.app.data.AuthenticationExpiredException
@@ -103,6 +104,8 @@ data class MainUiState(
     val isPlaying: Boolean = false,
     val isWaveQueue: Boolean = false,
     val playbackSource: String = "Без купюр",
+    val hasNextTrack: Boolean = false,
+    val hasPreviousTrack: Boolean = false,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val isLoadingTrack: Boolean = false,
@@ -141,9 +144,10 @@ class PlayerViewModel @JvmOverloads constructor(
     val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var mediaController: MediaController? = null
+    private var mediaController: Player? = null
+    private var playerListener: Player.Listener? = null
     private val likedIds = HashSet<String>()
-    private val controllerReady = CompletableDeferred<MediaController>()
+    private val controllerReady = CompletableDeferred<Player>()
     private var searchJob: Job? = null
     private val searchMoreJobs = mutableMapOf<SearchSection, Job>()
     private var playbackJob: Job? = null
@@ -207,44 +211,7 @@ class PlayerViewModel @JvmOverloads constructor(
             if (future.isCancelled) return@addListener
             runCatching {
                 val ctrl = future.get()
-                mediaController = ctrl
-                controllerReady.complete(ctrl)
-                ctrl.addListener(object : Player.Listener {
-                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        listenSeconds = 0.0
-                        listenRecorded = false
-                        lastTick = android.os.SystemClock.elapsedRealtime()
-                        finishWaveTrack(reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
-                        syncControllerQueue(ctrl)
-                        if (mediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true) {
-                            wavePlaying = mediaItem.toTrack()
-                            wavePlayingStation = _state.value.waveStation
-                            lastTick = android.os.SystemClock.elapsedRealtime()
-                            feedback("trackStarted", wavePlaying)
-                            if (ctrl.mediaItemCount - ctrl.currentMediaItemIndex <= 3) loadWave(append = true)
-                        }
-                    }
-
-                    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                        syncControllerQueue(ctrl)
-                    }
-
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        _state.update { it.copy(isPlaying = isPlaying) }
-                    }
-
-                    override fun onPlayerError(error: PlaybackException) {
-                        _state.update { it.copy(isLoadingTrack = false, isPlaying = false,
-                            statusMessage = "Не удалось воспроизвести трек. Проверьте соединение или выберите другой") }
-                    }
-
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        _state.update { it.copy(isLoadingTrack = playbackState == Player.STATE_BUFFERING) }
-                        if (playbackState == Player.STATE_ENDED) finishWaveTrack(true)
-
-                    }
-                })
-                syncControllerQueue(ctrl)
+                attachPlayer(ctrl)
             }.onFailure {
                 controllerReady.completeExceptionally(it)
                 _state.update { state -> state.copy(statusMessage = "Не удалось подключить плеер") }
@@ -252,7 +219,55 @@ class PlayerViewModel @JvmOverloads constructor(
         }, ContextCompat.getMainExecutor(ctx))
     }
 
-    private fun syncControllerQueue(ctrl: MediaController) {
+    // The service owns the player; the ViewModel only observes and edits its timeline.
+    internal fun attachPlayer(ctrl: Player) {
+        playerListener?.let { mediaController?.removeListener(it) }
+        mediaController = ctrl
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                listenSeconds = 0.0
+                listenRecorded = false
+                lastTick = android.os.SystemClock.elapsedRealtime()
+                finishWaveTrack(reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+                syncControllerQueue(ctrl)
+                if (mediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true) {
+                    wavePlaying = mediaItem.toTrack()
+                    wavePlayingStation = _state.value.waveStation
+                    lastTick = android.os.SystemClock.elapsedRealtime()
+                    feedback("trackStarted", wavePlaying)
+                    if (ctrl.mediaItemCount - ctrl.currentMediaItemIndex <= 3) loadWave(append = true)
+                }
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                syncControllerQueue(player)
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                syncControllerQueue(ctrl)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                _state.update { it.copy(isPlaying = isPlaying) }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                _state.update { it.copy(isLoadingTrack = false, isPlaying = false,
+                    statusMessage = "Не удалось воспроизвести трек. Проверьте соединение или выберите другой") }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                _state.update { it.copy(isLoadingTrack = playbackState == Player.STATE_BUFFERING) }
+                if (playbackState == Player.STATE_ENDED) finishWaveTrack(true)
+            }
+        }
+        playerListener = listener
+        ctrl.addListener(listener)
+        syncControllerQueue(ctrl)
+        controllerReady.complete(ctrl)
+    }
+
+    private fun syncControllerQueue(ctrl: Player) {
         val queue = (0 until ctrl.mediaItemCount).map { decorateTrack(ctrl.getMediaItemAt(it).toTrack()) }
         val current = queue.getOrNull(ctrl.currentMediaItemIndex)
         val old = _state.value
@@ -261,10 +276,12 @@ class PlayerViewModel @JvmOverloads constructor(
         else old.historyTracks
         _progress.value = PlaybackProgress(ctrl.currentPosition.coerceAtLeast(0),
             ctrl.duration.takeIf { it > 0 } ?: current?.durationMs ?: 0)
-        _state.update { it.copy(currentQueue = queue, currentIndex = ctrl.currentMediaItemIndex,
+        _state.update { it.copy(currentQueue = queue, currentIndex = if (queue.isEmpty()) -1 else ctrl.currentMediaItemIndex,
             isWaveQueue = ctrl.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true,
             currentTrack = current, positionMs = ctrl.currentPosition.coerceAtLeast(0),
             durationMs = ctrl.duration.takeIf { d -> d > 0 } ?: current?.durationMs ?: 0,
+            isPlaying = ctrl.isPlaying, isLoadingTrack = ctrl.playbackState == Player.STATE_BUFFERING,
+            hasNextTrack = ctrl.hasNextMediaItem(), hasPreviousTrack = ctrl.hasPreviousMediaItem(),
             shuffleEnabled = ctrl.shuffleModeEnabled, repeatMode = ctrl.repeatMode, historyTracks = history,
             waveTracks = if (ctrl.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true) queue else it.waveTracks) }
     }
@@ -898,7 +915,6 @@ class PlayerViewModel @JvmOverloads constructor(
         source: String? = null, resetShuffle: Boolean = false
     ) {
         if (index !in queue.indices) return
-        playbackJob?.cancel()
         val selectedSource = queue[index]
         val offlineMode = _state.value.settings.offlineMode
         // Keep every occurrence and its position, including repeats across album discs.
@@ -911,6 +927,7 @@ class PlayerViewModel @JvmOverloads constructor(
             _state.update { it.copy(statusMessage = "В офлайн-режиме доступны только сохранённые треки") }
             return
         }
+        playbackJob?.cancel()
         val selected = playableQueue[playableIndex]
         val continuingQueue = queue === _state.value.currentQueue
         val wave = queue === _state.value.waveTracks || (continuingQueue && _state.value.isWaveQueue)
@@ -942,6 +959,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 ctrl.setMediaItems(playableQueue.map { it.toMediaItem(wave) }, playableIndex, startPosition)
                 ctrl.prepare()
                 ctrl.play()
+                syncControllerQueue(ctrl)
                 if (!offlineMode && _state.value.settings.autoDownload) downloadTrack(selected, automatic = true)
             }.onFailure { error -> _state.update { it.copy(isLoadingTrack = false, statusMessage = error.message) } }
         }
@@ -954,15 +972,28 @@ class PlayerViewModel @JvmOverloads constructor(
         playNext()
     }
 
-    fun playNext() { mediaController?.seekToNextMediaItem() }
-    fun playPrevious() { mediaController?.seekToPrevious() }
+    fun selectQueueItem(index: Int) {
+        val ctrl = mediaController ?: return
+        if (index !in 0 until ctrl.mediaItemCount) return
+        ctrl.seekToDefaultPosition(index)
+        if (ctrl.playbackState == Player.STATE_IDLE) ctrl.prepare()
+        ctrl.play()
+        syncControllerQueue(ctrl)
+    }
+
+    fun playNext() {
+        mediaController?.let { if (it.hasNextMediaItem()) { it.seekToNextMediaItem(); syncControllerQueue(it) } }
+    }
+    fun playPrevious() { mediaController?.let { it.seekToPrevious(); syncControllerQueue(it) } }
     // Swipes always select the previous track; the button retains restart semantics.
-    fun swipePreviousTrack() { mediaController?.seekToPreviousMediaItem() }
+    fun swipePreviousTrack() {
+        mediaController?.let { if (it.hasPreviousMediaItem()) { it.seekToPreviousMediaItem(); syncControllerQueue(it) } }
+    }
 
     fun toggleShuffle() {
         mediaController?.let { controller ->
             controller.shuffleModeEnabled = !controller.shuffleModeEnabled
-            _state.update { it.copy(shuffleEnabled = controller.shuffleModeEnabled) }
+            syncControllerQueue(controller)
         }
     }
 
@@ -973,30 +1004,43 @@ class PlayerViewModel @JvmOverloads constructor(
                 Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                 else -> Player.REPEAT_MODE_OFF
             }
-            _state.update { it.copy(repeatMode = controller.repeatMode) }
+            syncControllerQueue(controller)
         }
     }
 
     fun enqueue(track: Track, playNext: Boolean = false) {
-        val controller = mediaController ?: return
+        if (_state.value.settings.offlineMode && !offlineStore.isDownloaded(track.id)) {
+            _state.update { it.copy(statusMessage = "В офлайн-режиме доступны только сохранённые треки") }
+            return
+        }
+        val controller = mediaController
+        if (controller == null) {
+            _state.update { it.copy(statusMessage = "Плеер ещё не подключён. Попробуйте снова") }
+            return
+        }
         if (controller.mediaItemCount == 0) {
             playQueue(listOf(track), 0)
             return
         }
-        val item = decorateTrack(track).toMediaItem()
+        val item = decorateTrack(track).toMediaItem().let {
+            if (playNext) it.withPlayNextRequest() else it
+        }
         if (playNext) controller.addMediaItem((controller.currentMediaItemIndex + 1).coerceAtMost(controller.mediaItemCount), item)
         else controller.addMediaItem(item)
+        syncControllerQueue(controller)
     }
 
     fun moveQueueItem(from: Int, to: Int) {
         val controller = mediaController ?: return
         if (from in 0 until controller.mediaItemCount && to in 0 until controller.mediaItemCount && from != to)
             controller.moveMediaItem(from, to)
+        syncControllerQueue(controller)
     }
 
     fun removeQueueItem(index: Int) {
         val controller = mediaController ?: return
         if (index in 0 until controller.mediaItemCount) controller.removeMediaItem(index)
+        syncControllerQueue(controller)
     }
 
     fun togglePlayPause() {
@@ -1171,6 +1215,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        playerListener?.let { mediaController?.removeListener(it) }
         controllerReady.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()

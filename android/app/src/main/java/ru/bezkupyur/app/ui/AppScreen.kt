@@ -1244,8 +1244,8 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth()
             .semantics { contentDescription = "Открыть плеер" }
             .playerSwipes(track.id,
-                onLeft = if (state.currentIndex < state.currentQueue.lastIndex) vm::playNext else null,
-                onRight = if (state.currentIndex > 0) vm::swipePreviousTrack else null,
+                onLeft = if (state.hasNextTrack) vm::playNext else null,
+                onRight = if (state.hasPreviousTrack) vm::swipePreviousTrack else null,
                 onUp = onOpen)
             .clickable(onClick = onOpen)) {
         Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Brush.horizontalGradient(
@@ -1268,7 +1268,7 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
                     else PlayerPlayPauseIcon(state.isPlaying, "Пуск/Пауза")
                 }
-                IconButton(onClick = vm::playNext, enabled = state.currentIndex < state.currentQueue.lastIndex) {
+                IconButton(onClick = vm::playNext, enabled = state.hasNextTrack) {
                     Icon(Icons.Default.SkipNext, "Следующий")
                 }
             }
@@ -1309,8 +1309,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     val downloading = track.id in state.downloadingIds
     val context = LocalContext.current
     val coverScale by animateFloatAsState(if (state.isPlaying) 1f else 0.96f, animationSpec = tween(420, easing = FastOutSlowInEasing), label = "cover-scale")
-    val swipeNext: (() -> Unit)? = if (state.currentIndex < state.currentQueue.lastIndex) vm::playNext else null
-    val swipePrevious: (() -> Unit)? = if (state.currentIndex > 0) vm::swipePreviousTrack else null
+    val swipeNext: (() -> Unit)? = if (state.hasNextTrack) vm::playNext else null
+    val swipePrevious: (() -> Unit)? = if (state.hasPreviousTrack) vm::swipePreviousTrack else null
     val darkSurface = BgDark.luminance() < 0.5f
     val safeArtworkColor = remember(artworkColor, darkSurface) {
         contrastSafeArtworkColor(artworkColor, darkSurface)
@@ -1400,7 +1400,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                 if (state.isWaveQueue) IconButton(onClick = vm::dislikeWaveTrack) {
                     Icon(Icons.Default.ThumbDown, "Дизлайк", tint = Muted)
                 } else Spacer(Modifier.size(48.dp))
-                val canPrevious = state.currentIndex > 0 || progress.positionMs > 0
+                val canPrevious = state.hasPreviousTrack || progress.positionMs > 0
                 IconButton(onClick = vm::playPrevious, enabled = canPrevious, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.SkipPrevious, "Предыдущий трек", Modifier.size(32.dp),
                         tint = Ink.copy(alpha = if (canPrevious) 1f else 0.35f))
@@ -1411,7 +1411,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                     else PlayerPlayPauseIcon(state.isPlaying, "Пауза/Пуск", Modifier.size(36.dp))
                 }
-                val canNext = state.currentIndex < state.currentQueue.lastIndex
+                val canNext = state.hasNextTrack
                 IconButton(onClick = vm::playNext, enabled = canNext, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.SkipNext, "Следующий трек", Modifier.size(32.dp),
                         tint = Ink.copy(alpha = if (canNext) 1f else 0.35f))
@@ -1476,7 +1476,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                         val threshold = with(LocalDensity.current) { 48.dp.toPx() }
                         var dragDistance by remember(index) { mutableFloatStateOf(0f) }
                         Row(Modifier.fillMaxWidth().background(if (index == state.currentIndex) CardDark else Color.Transparent)
-                            .clickable { vm.playQueue(state.currentQueue, index) }.padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .clickable { vm.selectQueueItem(index) }.padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.DragHandle, "Удерживайте, чтобы переместить", tint = Muted,
                                 modifier = Modifier.size(40.dp).pointerInput(index, state.currentQueue.size) {
                                     detectDragGesturesAfterLongPress(onDragStart = { dragDistance = 0f },
