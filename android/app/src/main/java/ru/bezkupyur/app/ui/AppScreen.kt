@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -65,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
@@ -74,6 +77,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -736,6 +740,7 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
     var sortExpanded by remember { mutableStateOf(false) }
     var releaseFilter by rememberSaveable(artist.ref.id) { mutableIntStateOf(0) }
     var descriptionExpanded by rememberSaveable(artist.ref.id) { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     val trackSortLabels = listOf("Порядок каталога", "По названию", "По длительности", "По прослушиваниям")
     val filteredTracks = remember(state.artistAllTracks, trackQuery, trackSort, state.artistListenCounts) {
         val matching = state.artistAllTracks.filter {
@@ -854,6 +859,8 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
             Column(Modifier.testTag("artist-full-tracks")) {
                 SectionTitle("Все треки")
                 OutlinedTextField(value = trackQuery, onValueChange = { trackQuery = it }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                     label = { Text("Найти трек") }, leadingIcon = { Icon(Icons.Default.Search, null) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("artist-track-search"))
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
