@@ -221,7 +221,8 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithText("Другая песня").assertDoesNotExist()
 
         scrollToArtistNode(hasTestTag("artist-release-filter:2")).performClick()
-        compose.onNodeWithTag("artist-release-filter:2").assertIsSelected()
+        // Filtering changes the lazy list size and can move the controls out of composition.
+        scrollToArtistNode(hasTestTag("artist-release-filter:2")).assertIsSelected()
         scrollToArtistNode(hasTestTag("album-card:single")).assertIsDisplayed()
         compose.onNodeWithTag("album-card:compilation").assertDoesNotExist()
         scrollToArtistNode(hasText("Похожий")).assertIsDisplayed()
