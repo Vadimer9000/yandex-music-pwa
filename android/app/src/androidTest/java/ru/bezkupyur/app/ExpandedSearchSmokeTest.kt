@@ -200,7 +200,7 @@ class ExpandedSearchSmokeTest {
             SearchAlbum(AlbumRef(id = "compilation", title = "Сборник"), year = 2023, type = "compilation", isCompilation = true)
         )
         render { MainUiState(activeTab = AppTab.SEARCH, selectedArtist = artist,
-            artistTracks = popular, artistAllTracks = tracks, artistAlbums = releases,
+            artistTracks = popular, artistAllTracks = tracks, artistAlbums = releases, artistSourceRanked = true,
             artistListenCounts = mapOf("known" to 1L),
             artistSimilar = listOf(SearchArtist(ArtistRef(id = "similar", name = "Похожий")))) }
 
@@ -214,22 +214,33 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithTag("artist-wave").assertExists()
         compose.onNodeWithTag("artist-like").assertExists()
         scrollToArtistNode(hasText("Новый релиз")).assertIsDisplayed()
-        scrollToArtistNode(hasText("Топ-5")).assertIsDisplayed()
+        scrollToArtistNode(hasText("Популярные")).assertIsDisplayed()
         scrollToArtistNode(hasText("Хит 5")).assertIsDisplayed()
         compose.onNodeWithText("Хит 6").assertDoesNotExist()
-        scrollToArtistNode(hasText("Знакомые треки")).assertIsDisplayed()
+        scrollToArtistNode(hasText("Знакомое вам")).assertIsDisplayed()
         scrollToArtistNode(hasText("Читать полностью")).performClick()
         compose.onNodeWithText("Свернуть").assertExists()
 
-        scrollToArtistNode(hasTestTag("artist-track-sort")).performClick()
+        compose.onNodeWithTag("artist-full-tracks").assertDoesNotExist()
+        scrollToArtistNode(hasTestTag("artist-open-tracks")).performClick()
+        compose.onNodeWithTag("artist-tracks-screen").assertExists()
+        compose.onNodeWithTag("artist-screen").assertDoesNotExist()
+        fun scrollToTracksNode(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+            compose.onNodeWithTag("artist-tracks-screen").performScrollToNode(matcher)
+            return compose.onNode(matcher).performScrollTo()
+        }
+        compose.onNodeWithText("По популярности").assertExists()
+        scrollToTracksNode(hasTestTag("artist-track-sort")).performClick()
         compose.onNodeWithText("По названию").performClick()
         compose.onNodeWithText("По названию").assertExists()
-        val trackSearch = scrollToArtistNode(hasTestTag("artist-track-search"))
+        val trackSearch = scrollToTracksNode(hasTestTag("artist-track-search"))
         trackSearch.performTextInput("Нужная")
         trackSearch.performImeAction()
-        scrollToArtistNode(hasText("Нужная песня")).assertIsDisplayed()
+        scrollToTracksNode(hasText("Нужная песня")).assertIsDisplayed()
         compose.onNodeWithText("Другая песня").assertDoesNotExist()
 
+        compose.onNodeWithContentDescription("Назад к артисту").performClick()
+        compose.onNodeWithTag("artist-tracks-screen").assertDoesNotExist()
         scrollToArtistNode(hasTestTag("artist-release-filter:2")).performClick()
         // Filtering changes the lazy list size and can move the controls out of composition.
         scrollToArtistNode(hasTestTag("artist-release-filter:2")).assertIsSelected()
@@ -249,7 +260,11 @@ class ExpandedSearchSmokeTest {
             albumTracks = if (album) tracks else emptyList(),
             albumVolumes = if (album) listOf(AlbumVolume(1, tracks.take(15)), AlbumVolume(2, tracks.drop(15))) else emptyList(),
             currentTrack = tracks.first(), currentQueue = tracks, currentIndex = 0) }
-        compose.onNodeWithTag(if (album) "album-screen" else "artist-screen")
+        if (!album) {
+            compose.onNodeWithTag("artist-screen").performScrollToNode(hasTestTag("artist-open-tracks"))
+            compose.onNodeWithTag("artist-open-tracks").performClick()
+        }
+        compose.onNodeWithTag(if (album) "album-screen" else "artist-tracks-screen")
             .performScrollToNode(hasText("Трек 30"))
         val last = compose.onNodeWithText("Трек 30").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val player = compose.onNodeWithContentDescription("Открыть плеер").assertIsDisplayed()
