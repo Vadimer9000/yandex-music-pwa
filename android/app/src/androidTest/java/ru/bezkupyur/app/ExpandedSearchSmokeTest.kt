@@ -54,7 +54,7 @@ class ExpandedSearchSmokeTest {
         render { state.value }
         selectSearchTab(2)
         compose.onNodeWithText("Ничего не найдено").assertIsDisplayed()
-        compose.onNodeWithText("Ошибка треков").assertDoesNotExist()
+        compose.onNodeWithText("Ошибка треков", substring = true).assertDoesNotExist()
         compose.runOnIdle {
             state.value = state.value.copy(searchErrors = emptyMap(), isLoadingList = true,
                 searchLoadingSections = setOf(SearchSection.ALBUMS))
@@ -68,7 +68,7 @@ class ExpandedSearchSmokeTest {
             state.value = state.value.copy(isLoadingList = false, searchLoadingSections = emptySet(),
                 searchErrors = mapOf(SearchSection.ARTISTS to "Ошибка артистов"))
         }
-        compose.onNodeWithText("Ошибка артистов").assertIsDisplayed()
+        compose.onNodeWithText("Ошибка артистов", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Ничего не найдено").assertDoesNotExist()
     }
 
