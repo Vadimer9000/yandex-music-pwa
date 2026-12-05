@@ -84,4 +84,46 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithText(artist.ref.name).assertDoesNotExist()
         compose.onNodeWithTag("nav-SEARCH").assertIsDisplayed()
     }
+
+    @Test fun albumLoadingErrorAndEmptyStatesKeepPlaybackDisabled() {
+        val state = mutableStateOf(MainUiState(activeTab = AppTab.SEARCH,
+            selectedAlbum = SearchAlbum(AlbumRef(id = "album", title = "Альбом")), albumLoading = true))
+        render { state.value }
+        compose.onNodeWithTag("album-play").assertIsNotEnabled()
+        compose.onNodeWithText("Треков пока нет").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(albumLoading = false, albumError = "Ошибка альбома")
+        }
+        compose.onNodeWithText("Ошибка альбома", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Треков пока нет").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(albumError = null) }
+        compose.onNodeWithText("Треков пока нет").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("album-play").assertIsNotEnabled()
+    }
+
+    @Test fun artistLastTrackRemainsAboveMiniPlayerAtNarrowWidth() {
+        assertLastTrackAboveMiniPlayer(album = false)
+    }
+
+    @Test fun albumLastTrackRemainsAboveMiniPlayerAtNarrowWidth() {
+        assertLastTrackAboveMiniPlayer(album = true)
+    }
+
+    private fun assertLastTrackAboveMiniPlayer(album: Boolean) {
+        val tracks = (1..30).map { Track("$it", "Трек $it", "Исполнитель") }
+        render { MainUiState(activeTab = AppTab.SEARCH,
+            selectedArtist = if (album) null else SearchArtist(ArtistRef(id = "artist", name = "Исполнитель")),
+            selectedAlbum = if (album) SearchAlbum(AlbumRef(id = "album", title = "Альбом")) else null,
+            artistTracks = if (album) emptyList() else tracks,
+            albumTracks = if (album) tracks else emptyList(),
+            currentTrack = tracks.first(), currentQueue = tracks, currentIndex = 0) }
+        compose.onNodeWithTag(if (album) "album-screen" else "artist-screen")
+            .performScrollToNode(hasText("Трек 30"))
+        val last = compose.onNodeWithText("Трек 30").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val player = compose.onNodeWithContentDescription("Открыть плеер").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue("Last track overlaps mini-player", last.bottom <= player.top)
+        compose.onNodeWithTag("nav-SEARCH").assertIsDisplayed()
+    }
+
 }

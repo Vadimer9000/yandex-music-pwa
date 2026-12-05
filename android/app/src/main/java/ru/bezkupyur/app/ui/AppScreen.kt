@@ -733,6 +733,7 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
                         modifier = Modifier.fillMaxSize(), onError = { failed = true })
                 }
                 Text(artist.ref.name, style = MaterialTheme.typography.headlineLarge,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 16.dp).semantics { heading() })
                 Text("Артист", color = Muted, modifier = Modifier.padding(top = 4.dp))
                 Button(onClick = { vm.playArtistTracks() }, enabled = state.artistTracks.isNotEmpty(),
@@ -819,9 +820,10 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 CoverArt(album.coverUrl, Modifier.size(240.dp))
                 Text(album.ref.title, style = MaterialTheme.typography.headlineLarge,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 16.dp).semantics { heading() })
                 album.artists.forEach { artist ->
-                    TextButton(onClick = { vm.openArtist(SearchArtist(artist)) }) { Text(artist.name) }
+                    TextButton(onClick = { vm.openArtist(SearchArtist(artist)) }) { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 Text(album.year?.toString() ?: "Год выпуска неизвестен", color = Muted)
                 Button(onClick = { vm.playAlbumTracks() }, enabled = state.albumTracks.isNotEmpty(),
