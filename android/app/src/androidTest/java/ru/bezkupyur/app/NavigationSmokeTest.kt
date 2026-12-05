@@ -74,10 +74,11 @@ class NavigationSmokeTest {
             }
         }
         compose.onNodeWithContentDescription("Действия с треком").performClick()
-        compose.onNodeWithText("Добавить в очередь").assertIsDisplayed()
-        compose.onNodeWithText("Текст песни").assertIsDisplayed()
-        compose.onNodeWithText("Играть следующим").assertIsDisplayed()
-        compose.onNodeWithText("Закрыть", useUnmergedTree = true).performClick()
+        // The action list can exceed the available height on small screens.
+        compose.onNodeWithText("Добавить в очередь").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Играть следующим").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Текст песни").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Закрыть", useUnmergedTree = true).performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Недоступный трек").performClick()
         compose.onNodeWithContentDescription("Пуск/Пауза").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Следующий").assertIsNotEnabled()

@@ -1132,8 +1132,13 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
     onDismiss: () -> Unit, onDownload: () -> Unit, onSource: () -> Unit,
     onArtist: (ArtistRef) -> Unit, onAlbum: (ru.bezkupyur.app.data.AlbumRef) -> Unit, onLyrics: () -> Unit) {
     val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BgDark) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = BgDark
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text(track.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artists, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             @Composable fun action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, click: () -> Unit) {
