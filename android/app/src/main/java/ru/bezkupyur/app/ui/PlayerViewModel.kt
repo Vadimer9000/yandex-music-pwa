@@ -1028,6 +1028,7 @@ class PlayerViewModel @JvmOverloads constructor(
         if (playNext) controller.addMediaItem((controller.currentMediaItemIndex + 1).coerceAtMost(controller.mediaItemCount), item)
         else controller.addMediaItem(item)
         syncControllerQueue(controller)
+        _state.update { it.copy(statusMessage = if (playNext) "Добавлено в очередь следующим: ${track.title}" else "Добавлено в очередь: ${track.title}") }
     }
 
     fun moveQueueItem(from: Int, to: Int) {

@@ -1107,24 +1107,10 @@ private fun TrackRow(
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
             Box {
                 IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    DropdownMenuItem(text = { Text("Моя волна по треку") }, onClick = { menuExpanded = false; vm.startTrackWave(track) })
-                    if (current && track.originalYandexTrackId != null) DropdownMenuItem(text = { Text("Не нравится") }, onClick = { menuExpanded = false; vm.dislikeWaveTrack() })
-                    DropdownMenuItem(text = { Text("Добавить в очередь") }, leadingIcon = { Icon(Icons.Default.QueueMusic, null) },
-                        onClick = { menuExpanded = false; vm.enqueue(track) })
-                    DropdownMenuItem(text = { Text("Играть следующим") }, leadingIcon = { Icon(Icons.Default.SkipNext, null) },
-                        onClick = { menuExpanded = false; vm.enqueue(track, playNext = true) })
-                    DropdownMenuItem(text = { Text(if (downloaded) "Удалить загрузку" else "Скачать офлайн") },
-                        enabled = !downloading,
-                        leadingIcon = { Icon(if (downloaded) Icons.Default.Delete else Icons.Default.CloudDownload, null) },
-                        onClick = {
-                            menuExpanded = false
-                            if (onDelete != null) onDelete(track)
-                            else if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track)
-                        })
-                    DropdownMenuItem(text = { Text("Информация о версии") }, leadingIcon = { Icon(Icons.Default.Info, null) },
-                        onClick = { menuExpanded = false; showSource = true })
-                }
+                if (menuExpanded) TrackActionSheet(track, state, vm, onDismiss = { menuExpanded = false },
+                    onDownload = { if (onDelete != null) onDelete(track) else if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
+                    onSource = { showSource = true }, onArtist = { vm.openArtist(SearchArtist(it)) },
+                    onAlbum = { vm.openAlbum(SearchAlbum(it)) }, onLyrics = {})
             }
             if (downloading) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), strokeWidth = 2.dp)
             else if (onDelete != null) IconButton(onClick = { onDelete(track) }) { Icon(Icons.Default.Delete, "Удалить загрузку", tint = Muted) }
@@ -1138,6 +1124,41 @@ private fun TrackRow(
 private fun SectionTitle(title: String) {
     Text(title, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         style = MaterialTheme.typography.titleMedium)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewModel,
+    onDismiss: () -> Unit, onDownload: () -> Unit, onSource: () -> Unit,
+    onArtist: (ArtistRef) -> Unit, onAlbum: (ru.bezkupyur.app.data.AlbumRef) -> Unit, onLyrics: () -> Unit) {
+    val context = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BgDark) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text(track.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artists, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            @Composable fun action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, click: () -> Unit) {
+                TextButton(onClick = { onDismiss(); click() }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(icon, null); Spacer(Modifier.width(12.dp)); Text(label, Modifier.weight(1f), maxLines = 1)
+                }
+            }
+            if (track.artistRefs.isNotEmpty()) action("Перейти к исполнителю", Icons.Default.Person) { onArtist(track.artistRefs.first()) }
+            if (track.albumRefs.isNotEmpty()) action("Перейти к альбому", Icons.Default.Album) { onAlbum(track.albumRefs.first()) }
+            action(if (state.likedTracks.any { it.id == track.id } || track.isLiked) "Убрать из любимых" else "Добавить в любимые", Icons.Default.Favorite) {
+                if (state.account != null) vm.toggleLike(track)
+            }
+            action("Поделиться", Icons.Default.Share) {
+                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.originalYandexTrackId ?: track.id}") }
+                runCatching { context.startActivity(Intent.createChooser(send, "Поделиться треком")) }
+            }
+            action("Добавить в очередь", Icons.Default.QueueMusic) { vm.enqueue(track) }
+            action("Играть следующим", Icons.Default.SkipNext) { vm.enqueue(track, playNext = true) }
+            action("Моя волна по треку", Icons.Default.GraphicEq) { vm.startTrackWave(track) }
+            action("Текст песни", Icons.Default.Description) { onLyrics() }
+            action(if (track.isDownloaded) "Удалить офлайн" else "Скачать офлайн", Icons.Default.CloudDownload) { onDownload() }
+            if (track.isUncensored) action("Информация о версии", Icons.Default.Info) { onSource() }
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Закрыть") }
+        }
+    }
 }
 
 @Composable
@@ -1383,16 +1404,10 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                 }
                 Box {
                     IconButton(onClick = { showActions = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
-                    DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
-                        DropdownMenuItem(text = { Text("Моя волна по треку") }, onClick = { showActions = false; vm.startTrackWave(track) })
-                        DropdownMenuItem(text = { Text(if (downloaded) "Удалить офлайн" else "Скачать офлайн") },
-                            enabled = !downloading, onClick = {
-                                showActions = false
-                                if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track)
-                            })
-                        DropdownMenuItem(text = { Text("Добавить в очередь") }, onClick = { showActions = false; vm.enqueue(track) })
-                        DropdownMenuItem(text = { Text("Информация о версии") }, onClick = { showActions = false; showSource = true })
-                    }
+                    if (showActions) TrackActionSheet(track, state, vm, onDismiss = { showActions = false },
+                        onDownload = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
+                        onSource = { showSource = true }, onArtist = { onOpenArtist(it) },
+                        onAlbum = { vm.openAlbum(SearchAlbum(it)) }, onLyrics = { showLyrics = true })
                 }
             }
             Spacer(Modifier.height(4.dp))

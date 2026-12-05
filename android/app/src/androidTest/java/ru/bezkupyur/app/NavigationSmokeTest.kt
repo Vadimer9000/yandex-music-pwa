@@ -73,6 +73,11 @@ class NavigationSmokeTest {
                 AppScreen(state.copy(uncensoredList = listOf(ru.bezkupyur.app.data.Track("1", "Недоступный трек", "Исполнитель"))), vm)
             }
         }
+        compose.onNodeWithContentDescription("Действия с треком").performClick()
+        compose.onNodeWithText("Добавить в очередь").assertIsDisplayed()
+        compose.onNodeWithText("Текст песни").assertIsDisplayed()
+        compose.onNodeWithText("Играть следующим").assertIsDisplayed()
+        compose.onNodeWithText("Закрыть", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Недоступный трек").performClick()
         compose.onNodeWithContentDescription("Пуск/Пауза").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Следующий").assertIsNotEnabled()
