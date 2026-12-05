@@ -126,35 +126,36 @@ class ExpandedSearchSmokeTest {
             artistListenCounts = mapOf("known" to 1L),
             artistSimilar = listOf(SearchArtist(ArtistRef(id = "similar", name = "Похожий")))) }
 
+        fun scrollToArtistNode(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+            compose.onNodeWithTag("artist-screen").performScrollToNode(matcher)
+            return compose.onNode(matcher).performScrollTo()
+        }
+
         compose.onNodeWithTag("artist-waveform").assertExists()
         compose.onNodeWithTag("artist-listen").assertExists()
         compose.onNodeWithTag("artist-wave").assertExists()
         compose.onNodeWithTag("artist-like").assertExists()
-        compose.onNodeWithText("Новый релиз").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Топ-5").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Хит 5").performScrollTo().assertIsDisplayed()
+        scrollToArtistNode(hasText("Новый релиз")).assertIsDisplayed()
+        scrollToArtistNode(hasText("Топ-5")).assertIsDisplayed()
+        scrollToArtistNode(hasText("Хит 5")).assertIsDisplayed()
         compose.onNodeWithText("Хит 6").assertDoesNotExist()
-        compose.onNodeWithText("Знакомые треки").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Читать полностью").performScrollTo().performClick()
+        scrollToArtistNode(hasText("Знакомые треки")).assertIsDisplayed()
+        scrollToArtistNode(hasText("Читать полностью")).performClick()
         compose.onNodeWithText("Свернуть").assertExists()
 
-        compose.onNodeWithTag("artist-full-tracks").performScrollTo()
-        compose.onNodeWithTag("artist-track-sort").performClick()
+        scrollToArtistNode(hasTestTag("artist-track-sort")).performClick()
         compose.onNodeWithText("По названию").performClick()
         compose.onNodeWithText("По названию").assertExists()
-        compose.onNodeWithTag("artist-track-search").performTextInput("Нужная")
-        compose.onNodeWithText("Нужная песня").performScrollTo().assertIsDisplayed()
+        scrollToArtistNode(hasTestTag("artist-track-search")).performTextInput("Нужная")
+        scrollToArtistNode(hasText("Нужная песня")).assertIsDisplayed()
         compose.onNodeWithText("Другая песня").assertDoesNotExist()
 
-        compose.onNodeWithTag("artist-releases").performScrollTo()
-        compose.onNodeWithTag("artist-release-filter:2").performClick()
+        scrollToArtistNode(hasTestTag("artist-release-filter:2")).performClick()
         compose.onNodeWithTag("artist-release-filter:2").assertIsSelected()
-        compose.onNodeWithTag("album-card:single").performScrollTo()
-        compose.onNodeWithTag("album-card:single").assertExists()
+        scrollToArtistNode(hasTestTag("album-card:single")).assertIsDisplayed()
         compose.onNodeWithTag("album-card:compilation").assertDoesNotExist()
-        compose.onNodeWithTag("artist-similar-artists").performScrollTo()
+        scrollToArtistNode(hasText("Похожий")).assertIsDisplayed()
         compose.onNodeWithTag("artist-similar-artists").assertExists()
-        compose.onNodeWithText("Похожий").assertIsDisplayed()
     }
 
     private fun assertLastTrackAboveMiniPlayer(album: Boolean) {
@@ -162,7 +163,8 @@ class ExpandedSearchSmokeTest {
         render { MainUiState(activeTab = AppTab.SEARCH,
             selectedArtist = if (album) null else SearchArtist(ArtistRef(id = "artist", name = "Исполнитель")),
             selectedAlbum = if (album) SearchAlbum(AlbumRef(id = "album", title = "Альбом")) else null,
-            artistTracks = if (album) emptyList() else tracks,
+            artistTracks = if (album) emptyList() else tracks.take(5),
+            artistAllTracks = if (album) emptyList() else tracks,
             albumTracks = if (album) tracks else emptyList(),
             currentTrack = tracks.first(), currentQueue = tracks, currentIndex = 0) }
         compose.onNodeWithTag(if (album) "album-screen" else "artist-screen")
