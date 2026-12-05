@@ -4,6 +4,27 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Match Robolectric 4.14.1: API 28 runs the tests; API 35 supplies framework resources.
+// Separate configurations keep Gradle from resolving both SDKs to the newest version.
+val robolectricSdks = mapOf(
+    28 to "9-robolectric-4913185-2-i7",
+    35 to "15-robolectric-12650502-i7"
+).map { (api, version) ->
+    val sdk = configurations.create("robolectricSdk$api") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        isTransitive = false
+    }
+    dependencies.add(sdk.name, "org.robolectric:android-all-instrumented:$version")
+    sdk
+}
+
+val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdks")
+val prepareRobolectricSdks by tasks.registering(Sync::class) {
+    from(robolectricSdks)
+    into(robolectricSdkDir)
+}
+
 android {
     namespace = "ru.bezkupyur.app"
     compileSdk = 35
@@ -61,7 +82,16 @@ android {
         }
     }
 
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Resolve/cache SDKs through Gradle before tests, avoiding Robolectric's
+            // separate Maven downloader (and HTTPS failures inside the test JVM).
+            it.dependsOn(prepareRobolectricSdks)
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", robolectricSdkDir.get().asFile.absolutePath)
+        }
+    }
 
     lint {
         abortOnError = true
