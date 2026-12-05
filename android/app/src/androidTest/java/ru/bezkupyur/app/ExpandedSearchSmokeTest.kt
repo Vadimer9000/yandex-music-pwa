@@ -224,7 +224,9 @@ class ExpandedSearchSmokeTest {
         scrollToArtistNode(hasTestTag("artist-track-sort")).performClick()
         compose.onNodeWithText("По названию").performClick()
         compose.onNodeWithText("По названию").assertExists()
-        scrollToArtistNode(hasTestTag("artist-track-search")).performTextInput("Нужная").performImeAction()
+        val trackSearch = scrollToArtistNode(hasTestTag("artist-track-search"))
+        trackSearch.performTextInput("Нужная")
+        trackSearch.performImeAction()
         scrollToArtistNode(hasText("Нужная песня")).assertIsDisplayed()
         compose.onNodeWithText("Другая песня").assertDoesNotExist()
 
