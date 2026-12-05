@@ -111,7 +111,8 @@ class StabilityTest {
 
     @Test fun unlikeKeepsDownloadedAudioAndStopsNewAutomaticRequests() = runBlocking<Unit> {
         AuthStore(app).apply { token = "test-token"; uid = "12" }
-        val track = Track("cached-like", "Cached", "Artist")
+        // Like requests require a numeric Yandex track ID.
+        val track = Track("987654321", "Cached", "Artist")
         val offline = OfflineStore(app, OkHttpClient())
         server.enqueue(MockResponse().setHeader("Content-Type", "audio/mpeg").setBody(Buffer().write(audio())))
         offline.downloadTrack(track, server.url("/cached.mp3").toString())
