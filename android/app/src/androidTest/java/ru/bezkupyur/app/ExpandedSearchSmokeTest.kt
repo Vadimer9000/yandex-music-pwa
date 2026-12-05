@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -42,11 +43,16 @@ class ExpandedSearchSmokeTest {
         }
     }
 
+    private fun selectSearchTab(index: Int) {
+        compose.onNodeWithTag("search-tab-$index")
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     @Test fun unrelatedErrorAndLoadingDoNotHideEmptyArtistTab() {
         val state = mutableStateOf(MainUiState(activeTab = AppTab.SEARCH, searchQuery = "query",
             searchErrors = mapOf(SearchSection.TRACKS to "Ошибка треков")))
         render { state.value }
-        compose.onNodeWithText("Артисты · 0").performScrollTo().performClick()
+        selectSearchTab(2)
         compose.onNodeWithText("Ничего не найдено").assertIsDisplayed()
         compose.onNodeWithText("Ошибка треков").assertDoesNotExist()
         compose.runOnIdle {
@@ -71,9 +77,9 @@ class ExpandedSearchSmokeTest {
         val album = SearchAlbum(AlbumRef(id = "album", title = "Очень длинное название альбома"))
         render { MainUiState(activeTab = AppTab.SEARCH, searchQuery = "query",
             searchArtists = listOf(artist), searchAlbums = listOf(album)) }
-        compose.onNodeWithText("Артисты · 1").performScrollTo().performClick()
+        selectSearchTab(2)
         compose.onNodeWithText(artist.ref.name).assertIsDisplayed()
-        compose.onNodeWithText("Альбомы · 1").performScrollTo().performClick()
+        selectSearchTab(3)
         compose.onNodeWithTag("album-card:album").assertIsDisplayed()
         compose.onNodeWithText(artist.ref.name).assertDoesNotExist()
         compose.onNodeWithTag("nav-SEARCH").assertIsDisplayed()

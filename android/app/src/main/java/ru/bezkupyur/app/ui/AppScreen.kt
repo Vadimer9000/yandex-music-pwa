@@ -534,6 +534,7 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
                     }
                     FilterChip(selected = selectedSearchSection == index,
                         onClick = { selectedSearchSection = index },
+                        modifier = Modifier.testTag("search-tab-$index"),
                         label = { Text(if (count == null || index == 0) label else "$label · $count") })
                 }
             }
