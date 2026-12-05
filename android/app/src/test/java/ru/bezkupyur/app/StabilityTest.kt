@@ -90,6 +90,74 @@ class StabilityTest {
     private fun audio() = ByteArray(4096).also { it[0] = 73; it[1] = 68; it[2] = 51 }
     private fun result(id: String, title: String) = """{"result":{"tracks":{"results":[{"id":"$id","title":"$title","artists":[]}]}}}"""
 
+    @Test fun autoDownloadStartsAfterLikeButNotUnlike() = runBlocking<Unit> {
+        AuthStore(app).apply { token = "test-token"; uid = "12" }
+        val vm = model()
+        vm.updateSettings(AppSettings(autoDownload = true))
+        val track = Track("123", "Liked", "Artist")
+        server.enqueue(MockResponse().setBody("{}"))
+        // An empty stream list makes the download finish without writing an audio file.
+        server.enqueue(MockResponse().setBody("""{"result":[]}"""))
+        vm.toggleLike(track)
+        assertEquals("/users/12/likes/tracks/add-multiple", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+        assertEquals("/tracks/123/download-info", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+        withTimeout(5000) { vm.state.first { it.likedTracks.size == 1 && it.downloadingIds.isEmpty() } }
+        server.enqueue(MockResponse().setBody("{}"))
+        vm.toggleLike(track)
+        assertEquals("/users/12/likes/tracks/remove", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+        withTimeout(5000) { vm.state.first { it.likedTracks.isEmpty() } }
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun disabledAutoDownloadDoesNotStartOnLikeAndManualDownloadStillWorks() = runBlocking<Unit> {
+        AuthStore(app).apply { token = "test-token"; uid = "12" }
+        val vm = model()
+        vm.updateSettings(AppSettings(autoDownload = false))
+        val track = Track("123", "Liked", "Artist")
+        server.enqueue(MockResponse().setBody("{}"))
+        vm.toggleLike(track)
+        assertEquals("/users/12/likes/tracks/add-multiple", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+        withTimeout(5000) { vm.state.first { it.likedTracks.size == 1 } }
+        assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody("""{"result":[]}"""))
+        vm.downloadTrack(track)
+        assertEquals("/tracks/123/download-info", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+        withTimeout(5000) { vm.state.first { it.downloadingIds.isEmpty() } }
+    }
+
+    @Test fun librarySyncDownloadsLikedTracksWhenEnabled() = verifyLibraryAutoDownload(true)
+
+    @Test fun librarySyncDoesNotDownloadWhenDisabled() = verifyLibraryAutoDownload(false)
+
+    private fun verifyLibraryAutoDownload(enabled: Boolean) = runBlocking<Unit> {
+        val downloadRequests = java.util.concurrent.atomic.AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = when (request.requestUrl?.encodedPath) {
+                    "/account/status" -> """{"result":{"account":{"uid":12,"login":"test"}}}"""
+                    "/users/12/likes/tracks" -> """{"result":{"library":{"tracks":[{"id":"123"}]}}}"""
+                    "/tracks" -> """{"result":[{"id":"123","title":"Liked","artists":[]}]}"""
+                    "/tracks/123/download-info" -> {
+                        downloadRequests.incrementAndGet()
+                        """{"result":[]}"""
+                    }
+                    else -> """{"result":{}}"""
+                }
+                return MockResponse().setBody(body)
+            }
+        }
+        val vm = model()
+        vm.updateSettings(AppSettings(autoDownload = enabled))
+        vm.onTokenReceived("test-token")
+        withTimeout(5000) { vm.state.first { !it.isLoadingLibrary && it.likedTracks.size == 1 } }
+        if (enabled) {
+            withTimeout(5000) { vm.state.first { downloadRequests.get() == 1 && it.downloadingIds.isEmpty() } }
+        } else {
+            delay(300)
+            assertEquals(0, downloadRequests.get())
+        }
+    }
+
     @Test fun delayedSearchCannotReplaceNewResults() = runBlocking {
         AuthStore(app).token = "test-token"
         server.dispatcher = object : Dispatcher() {

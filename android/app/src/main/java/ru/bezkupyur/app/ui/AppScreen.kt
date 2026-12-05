@@ -304,9 +304,11 @@ private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache
                 SettingsSwitchRow("Офлайн-режим", state.settings.offlineMode) {
                     vm.updateSettings(state.settings.copy(offlineMode = it))
                 }
-                SettingsSwitchRow("Автоскачивание", state.settings.autoDownload) {
+                SettingsSwitchRow("Скачивать понравившиеся треки", state.settings.autoDownload) {
                     vm.updateSettings(state.settings.copy(autoDownload = it))
                 }
+                Text("Сохранять треки офлайн при лайке и синхронизации «Мне нравится». После снятия лайка скачанный трек остаётся в кэше до очистки.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
                 Text("Лимит кэша · ${formatCacheLimitMb(state.settings.cacheLimitMb)}", color = Muted,
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 Slider(

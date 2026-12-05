@@ -73,6 +73,17 @@ class PlaybackQueueTest {
     private fun settle() { shadowOf(Looper.getMainLooper()).idle() }
     private fun ids() = vm.state.value.currentQueue.map { it.id }
 
+    @Test fun ordinaryPlaybackDoesNotStartAutomaticDownload() {
+        vm.updateSettings(AppSettings(autoDownload = true))
+        // A source allows queue playback without an account. Auto-download would
+        // attempt source resolution and report a save error for this unliked track.
+        val track = track("ordinary").copy(uncensoredUrls = listOf("https://example.invalid/audio.mp3"))
+        vm.playQueue(listOf(track), 0)
+        assertEquals("ordinary", vm.state.value.currentTrack?.id)
+        assertTrue(vm.state.value.downloadingIds.isEmpty())
+        assertFalse(vm.state.value.statusMessage.orEmpty().contains("Не удалось сохранить трек"))
+    }
+
     private fun assertSynchronized() {
         val state = vm.state.value
         assertEquals((0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }, ids())

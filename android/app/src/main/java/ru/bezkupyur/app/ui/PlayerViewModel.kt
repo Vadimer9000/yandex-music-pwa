@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.bezkupyur.app.data.WaveStation
 import ru.bezkupyur.app.data.WaveSettings
 import ru.bezkupyur.app.data.WaveRotor
@@ -181,6 +183,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var authJob: Job? = null
     private var catalogJob: Job? = null
     private val downloadJobs = mutableSetOf<Job>()
+    private val autoDownloadMutex = Mutex()
     private val likingIds = HashSet<String>()
     private var downloadedIds: Set<String> = emptySet()
     private var sharedJob: Job? = null
@@ -710,6 +713,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     isLoadingLibrary = false
                 )
             }
+            autoDownloadLikedTracks(liked)
         }.onFailure { error ->
             _state.update { it.copy(isLoadingLibrary = false) }
             reportError(error, "Не удалось загрузить коллекцию")
@@ -1166,7 +1170,6 @@ class PlayerViewModel @JvmOverloads constructor(
                 ctrl.prepare()
                 ctrl.play()
                 syncControllerQueue(ctrl)
-                if (!offlineMode && _state.value.settings.autoDownload) downloadTrack(selected, automatic = true)
             }.onFailure { error -> _state.update { it.copy(isLoadingTrack = false, statusMessage = error.message) } }
         }
     }
@@ -1348,6 +1351,7 @@ class PlayerViewModel @JvmOverloads constructor(
                         currentQueue = state.currentQueue.map { decorateTrack(it) }
                     )
                 }
+                if (newLiked) autoDownloadLikedTracks(listOf(track))
             }.onFailure { e ->
                 _state.update { it.copy(statusMessage = "Не удалось изменить отметку «Мне нравится»") }
             }
@@ -1355,11 +1359,32 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun downloadTrack(track: Track, automatic: Boolean = false) {
-        if (_state.value.settings.offlineMode) return
-        val cacheLimit = _state.value.settings.cacheLimitMb
-        if (automatic && cacheLimit > 0 && _state.value.offlineBytes >= cacheLimit * 1024L * 1024L) return
-        if (track.id in _state.value.downloadingIds || track.id in downloadedIds) return
+    private fun canAutoDownload(track: Track): Boolean {
+        val state = _state.value
+        return state.settings.autoDownload && !state.settings.offlineMode &&
+            (canonicalTrackId(track) in likedIds || track.id in likedIds) &&
+            (state.settings.cacheLimitMb == 0 ||
+                state.offlineBytes < state.settings.cacheLimitMb * 1024L * 1024L)
+    }
+
+    private fun autoDownloadLikedTracks(tracks: List<Track>) {
+        if (!_state.value.settings.autoDownload || _state.value.settings.offlineMode) return
+        viewModelScope.launch {
+            // Serialize batches so each track sees the cache size after the previous download.
+            autoDownloadMutex.withLock {
+                tracks.forEach { startDownload(it, automatic = true)?.join() }
+            }
+        }
+    }
+
+    fun downloadTrack(track: Track) {
+        startDownload(track, automatic = false)
+    }
+
+    private fun startDownload(track: Track, automatic: Boolean): Job? {
+        if (_state.value.settings.offlineMode) return null
+        if (automatic && !canAutoDownload(track)) return null
+        if (track.id in _state.value.downloadingIds || track.id in downloadedIds) return null
         _state.update { it.copy(downloadingIds = it.downloadingIds + track.id) }
         val job = viewModelScope.launch {
             _state.update { it.copy(statusMessage = "Скачивание: ${track.title}...") }
@@ -1367,6 +1392,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 cancellableResult {
                     val url = if (offlineStore.isDownloaded(track.id)) null else resolvePlayableUrl(track)
                         ?: throw IllegalStateException("Нет доступного источника аудио")
+                    if (automatic && !canAutoDownload(track)) return@cancellableResult
                     offlineStore.downloadTrack(durations.enrich(track), url)
                     val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks().map(durations::enrich) }
                     val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
@@ -1394,6 +1420,7 @@ class PlayerViewModel @JvmOverloads constructor(
         }
         downloadJobs += job
         job.invokeOnCompletion { downloadJobs -= job }
+        return job
     }
 
     fun deleteOffline(trackId: String) {
