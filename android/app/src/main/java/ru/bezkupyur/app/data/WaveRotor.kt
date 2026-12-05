@@ -35,7 +35,9 @@ object WaveRotor {
     fun settingsJson(settings: WaveSettings): String =
         "{\"diversity\":\"${settings.diversity}\",\"moodEnergy\":\"${settings.moodEnergy}\",\"language\":\"${settings.language}\"}"
     fun preserveOriginal(original: Track, replacement: Track) = replacement.copy(
-        originalYandexTrackId = original.originalYandexTrackId ?: original.id, rotorBatchId = original.rotorBatchId)
+        originalYandexTrackId = original.originalYandexTrackId ?: original.id, rotorBatchId = original.rotorBatchId,
+        artistRefs = original.artistRefs.ifEmpty { replacement.artistRefs },
+        albumRefs = original.albumRefs.ifEmpty { replacement.albumRefs })
     fun append(existing: List<Track>, incoming: List<Track>): List<Track> {
         val ids = existing.map { it.originalYandexTrackId ?: it.id }.toMutableSet()
         val playable = existing.map { it.id }.toMutableSet()

@@ -1362,13 +1362,19 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
             .padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text(track.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artists, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            @Composable fun action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, click: () -> Unit) {
-                TextButton(onClick = { onDismiss(); click() }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(icon, null); Spacer(Modifier.width(12.dp)); Text(label, Modifier.weight(1f), maxLines = 1)
+            @Composable fun action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true, click: () -> Unit) {
+                TextButton(onClick = { onDismiss(); click() }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                    Icon(icon, null); Spacer(Modifier.width(12.dp)); Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (track.artistRefs.isNotEmpty()) action("Перейти к исполнителю", Icons.Default.Person) { onArtist(track.artistRefs.first()) }
-            if (track.albumRefs.isNotEmpty()) action("Перейти к альбому", Icons.Default.Album) { onAlbum(track.albumRefs.first()) }
+            if (track.artistRefs.size > 1) {
+                track.artistRefs.forEach { artist ->
+                    action("Исполнитель: ${artist.name}", Icons.Default.Person) { onArtist(artist) }
+                }
+            } else action("Перейти к исполнителю", Icons.Default.Person,
+                click = { onArtist(track.artistRefs.first()) }, enabled = track.artistRefs.isNotEmpty())
+            action("Перейти к альбому", Icons.Default.Album,
+                click = { onAlbum(track.albumRefs.first()) }, enabled = track.albumRefs.isNotEmpty())
             action(if (state.likedTracks.any { it.id == track.id } || track.isLiked) "Убрать из любимых" else "Добавить в любимые", Icons.Default.Favorite) {
                 if (state.account != null) vm.toggleLike(track)
             }
@@ -1560,7 +1566,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     var showActions by remember { mutableStateOf(false) }
-    var showArtistPicker by remember { mutableStateOf(false) }
+    var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     val downloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
     val downloading = track.id in state.downloadingIds

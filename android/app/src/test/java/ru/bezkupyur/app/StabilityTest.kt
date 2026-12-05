@@ -343,9 +343,16 @@ class StabilityTest {
         val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
         val first = OfflineStore(context, OkHttpClient())
         server.enqueue(MockResponse().setBody(Buffer().write(audio())))
-        first.downloadTrack(Track("12", "Title", "Artist"), server.url("/audio").toString())
+        val original = Track("12", "Title", "Artist, Guest", originalYandexTrackId = "99",
+            artistRefs = listOf(ArtistRef(id = "7", name = "Artist"), ArtistRef(id = "8", name = "Guest")),
+            albumRefs = listOf(AlbumRef(id = "55", title = "Record")))
+        first.downloadTrack(original, server.url("/audio").toString())
         val restored = OfflineStore(context, OkHttpClient())
-        assertEquals("12", restored.getDownloadedTracks().single().id)
+        val saved = restored.getDownloadedTracks().single()
+        assertEquals("12", saved.id)
+        assertEquals(original.originalYandexTrackId, saved.originalYandexTrackId)
+        assertEquals(original.artistRefs, saved.artistRefs)
+        assertEquals(original.albumRefs, saved.albumRefs)
         assertTrue(restored.isDownloaded("12"))
         assertEquals(audio().size.toLong(), restored.totalBytes())
         assertFalse(files.resolve("offline_tracks").listFiles()!!.any { it.extension == "part" })
@@ -444,6 +451,36 @@ class StabilityTest {
         assertEquals(123000L, catalog.enrich(Track("1799", "Song", "")).durationMs)
     }
 
+    @Test fun oldCachesRecoverReferencesAndRetainAudio() = runBlocking {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
+        files.resolve("uncensored_catalog_v2.json").writeText("""[
+            {"id":"12","title":"Song","artists":"Artist","urls":["https://example.invalid/audio.mp3"]}
+        ]""".trimIndent())
+        val catalog = UncensoredCatalog(context, OkHttpClient())
+        catalog.loadFromDisk()
+        val legacy = catalog.get("12")!!
+        assertTrue(legacy.artistRefs.isEmpty())
+        val remote = legacy.copy(artistRefs = listOf(ArtistRef(id = "7", name = "Artist")),
+            albumRefs = listOf(AlbumRef(id = "55", title = "Record")))
+        catalog.updateMetadata(listOf(remote))
+        val reopened = UncensoredCatalog(context, OkHttpClient())
+        reopened.loadFromDisk()
+        assertEquals(remote.artistRefs, reopened.enrich(legacy).artistRefs)
+        assertEquals(remote.albumRefs, reopened.get("12")!!.albumRefs)
+        assertEquals(legacy.uncensoredUrls, reopened.get("12")!!.uncensoredUrls)
+
+        val offline = OfflineStore(context, OkHttpClient())
+        offline.trackFile("12").writeBytes(audio())
+        files.resolve("offline_index.json").writeText("""[{"id":"12","title":"Song","artists":"Artist"}]""")
+        assertTrue(offline.getDownloadedTracks().single().albumRefs.isEmpty())
+        offline.updateReferences(remote)
+        val restored = OfflineStore(context, OkHttpClient()).getDownloadedTracks().single()
+        assertEquals(remote.artistRefs, restored.artistRefs)
+        assertEquals(remote.albumRefs, restored.albumRefs)
+        assertArrayEquals(audio(), offline.trackFile("12").readBytes())
+    }
+
     @Test fun russianTrackCountHandlesTeensAndThousands() {
         val expected = mapOf(0 to "треков", 1 to "трек", 2 to "трека", 5 to "треков",
             11 to "треков", 12 to "треков", 14 to "треков", 21 to "трек", 24 to "трека",
@@ -451,9 +488,27 @@ class StabilityTest {
         expected.forEach { (number, word) -> assertEquals("$number $word", ru.bezkupyur.app.ui.trackCount(number)) }
     }
 
+    @Test fun referenceRecoveryMatchesRecordingAndPreservesExistingIds() {
+        val original = Track("local", "Song", "Artist", originalYandexTrackId = "12",
+            artistRefs = listOf(ArtistRef(id = "7", name = "Artist")))
+        val remote = Track("12", "Song", "Artist, Guest",
+            artistRefs = listOf(ArtistRef(id = "8", name = "Guest")),
+            albumRefs = listOf(AlbumRef(id = "55", title = "Record")))
+        val restored = original.withReferencesFrom(remote)
+        assertEquals(original.artistRefs, restored.artistRefs)
+        assertEquals(remote.albumRefs, restored.albumRefs)
+        assertEquals(original, original.withReferencesFrom(remote.copy(id = "13")))
+        val replaced = WaveRotor.preserveOriginal(original, remote.copy(id = "replacement"))
+        assertEquals("12", replaced.originalYandexTrackId)
+        assertEquals(original.artistRefs, replaced.artistRefs)
+    }
+
     @Test fun mediaItemsPreserveQueueMetadataAndRadioIdentity() {
         val original = Track("77", "Title", "Artist", 123000, "https://example.invalid/cover.jpg",
-            isUncensored = true, uncensoredUrls = listOf("https://example.invalid/audio.mp3"))
+            isUncensored = true, uncensoredUrls = listOf("https://example.invalid/audio.mp3"),
+            originalYandexTrackId = "99", rotorBatchId = "batch",
+            artistRefs = listOf(ArtistRef(id = "7", name = "Artist"), ArtistRef(id = "8", name = "Guest")),
+            albumRefs = listOf(AlbumRef(id = "55", title = "Record")))
         val item = original.toMediaItem(wave = true)
         assertEquals(original, item.toTrack())
         assertEquals("bezkupyur", item.localConfiguration?.uri?.scheme)

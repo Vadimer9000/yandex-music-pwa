@@ -141,7 +141,7 @@ class UncensoredCatalog(
                     uncensoredUrls = urls,
                     sourceTag = "Без купюр",
                     catalogAddedAtMs = obj.optLong("catalogAddedAtMs", 0L)
-                )
+                ).withReferencesJson(obj)
             }
             publish(loaded)
             records.size
@@ -187,6 +187,8 @@ class UncensoredCatalog(
                     isUncensored = true,
                     uncensoredUrls = entry.urls.toList(),
                     sourceTag = "Без купюр",
+                    artistRefs = records[id]?.artistRefs.orEmpty(),
+                    albumRefs = records[id]?.albumRefs.orEmpty(),
                     catalogAddedAtMs = records[id]?.catalogAddedAtMs?.takeIf { it > 0 } ?: importedAt
                 )
             }
@@ -205,7 +207,7 @@ class UncensoredCatalog(
                     title = if (local.title.startsWith("Трек ")) remote.title else local.title,
                     artists = local.artists.ifBlank { remote.artists },
                     durationMs = local.durationMs.takeIf { it > 0 } ?: remote.durationMs,
-                    coverUrl = local.coverUrl ?: remote.coverUrl)
+                    coverUrl = local.coverUrl ?: remote.coverUrl).withReferencesFrom(remote)
             }
             publish(updated)
             saveToDisk()
@@ -223,7 +225,7 @@ class UncensoredCatalog(
             coverUrl = track.coverUrl ?: unc.coverUrl,
             catalogAddedAtMs = track.catalogAddedAtMs.takeIf { it > 0 } ?: unc.catalogAddedAtMs,
             sourceTag = "Без купюр"
-        )
+        ).withReferencesFrom(unc)
     }
 
     fun allTracks(): List<Track> = sortedTracks
@@ -269,6 +271,8 @@ class UncensoredCatalog(
                     put("coverUrl", t.coverUrl ?: "")
                     put("urls", JSONArray(t.uncensoredUrls))
                     put("catalogAddedAtMs", t.catalogAddedAtMs)
+                    put("artistRefs", t.referencesJson().getJSONArray("artistRefs"))
+                    put("albumRefs", t.referencesJson().getJSONArray("albumRefs"))
                 }
             )
         }

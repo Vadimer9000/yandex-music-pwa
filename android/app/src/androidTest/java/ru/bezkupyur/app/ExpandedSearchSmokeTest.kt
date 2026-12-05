@@ -49,6 +49,14 @@ class ExpandedSearchSmokeTest {
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    @Test fun missingTrackIdsShowDisabledNavigationAtNarrowWidth() {
+        val track = Track("legacy", "Сохранённый трек", "Неизвестный исполнитель")
+        render { MainUiState(activeTab = AppTab.SEARCH, searchQuery = "query", searchResults = listOf(track)) }
+        compose.onNodeWithContentDescription("Действия с треком").performClick()
+        compose.onNodeWithText("Перейти к исполнителю").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Перейти к альбому").assertIsDisplayed().assertIsNotEnabled()
+    }
+
     @Test fun unrelatedErrorAndLoadingDoNotHideEmptyArtistTab() {
         val state = mutableStateOf(MainUiState(activeTab = AppTab.SEARCH, searchQuery = "query",
             searchErrors = mapOf(SearchSection.TRACKS to "Ошибка треков")))

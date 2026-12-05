@@ -56,8 +56,9 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
                     isUncensored = obj.optBoolean("isUncensored", false),
                     isDownloaded = true,
                     sourceTag = obj.optString("sourceTag", "Офлайн"),
-                    catalogAddedAtMs = obj.optLong("catalogAddedAtMs", 0L)
-                )
+                    catalogAddedAtMs = obj.optLong("catalogAddedAtMs", 0L),
+                    originalYandexTrackId = obj.optString("originalYandexTrackId").takeIf { it.isNotBlank() }
+                ).withReferencesJson(obj)
             }
         }.getOrDefault(emptyList())
     }
@@ -70,6 +71,7 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
                 synchronized(lock) {
                     val known = getDownloadedTracks()
                     if (known.none { it.id == track.id }) writeIndex(listOf(track.copy(isDownloaded = true)) + known)
+                    else writeIndex(known.map { it.withReferencesFrom(track) })
                 }
                 return@withLock target
             }
@@ -127,6 +129,11 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
         }
     }
 
+    fun updateReferences(track: Track) = synchronized(lock) {
+        val tracks = getDownloadedTracks()
+        if (tracks.any { it.id == track.id }) writeIndex(tracks.map { it.withReferencesFrom(track) })
+    }
+
     fun deleteTrack(trackId: String) = synchronized(lock) {
         val file = trackFile(trackId)
         check(!file.exists() || file.delete()) { "Не удалось удалить файл" }
@@ -151,6 +158,9 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
                 put("isUncensored", t.isUncensored)
                 put("sourceTag", t.sourceTag)
                 put("catalogAddedAtMs", t.catalogAddedAtMs)
+                put("originalYandexTrackId", t.originalYandexTrackId ?: "")
+                put("artistRefs", t.referencesJson().getJSONArray("artistRefs"))
+                put("albumRefs", t.referencesJson().getJSONArray("albumRefs"))
             })
         }
         val stream = indexFile.startWrite()

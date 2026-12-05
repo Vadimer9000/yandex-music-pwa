@@ -19,6 +19,8 @@ import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.PlaylistItem
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.YandexMusicApi
+import ru.bezkupyur.app.player.toMediaItem
+import ru.bezkupyur.app.player.toTrack
 import java.net.URLDecoder
 
 @RunWith(RobolectricTestRunner::class)
@@ -33,6 +35,32 @@ class YandexMusicApiTest {
     }
 
     @After fun tearDown() = server.shutdown()
+
+    @Test fun libraryWaveAndSearchKeepAllReferencesThroughPlaybackItems() = runBlocking {
+        val json = """{"id":12,"title":"Song","artists":[{"id":7,"name":"Artist"},{"id":8,"name":"Guest"}],
+            "albums":[{"id":55,"title":"Record"}]}""".trimIndent()
+        server.enqueue(MockResponse().setBody("""{"result":[$json]}"""))
+        val library = api.getTracksByIds("token", listOf("12")).single()
+        server.enqueue(MockResponse().setBody("""{"result":{"batchId":"batch","sequence":[{"track":$json}]}}"""))
+        val wave = api.getWave("token", "user:onyourwave").tracks.single()
+        server.enqueue(MockResponse().setBody("""{"result":{"tracks":{"results":[$json]}}}"""))
+        val search = api.searchTracksPage("token", "Song", 0).items.single()
+        listOf(library, wave, search).forEach { track ->
+            val restored = track.toMediaItem(track === wave).toTrack()
+            assertEquals(listOf("7", "8"), restored.artistRefs.map { it.id })
+            assertEquals("55", restored.albumRefs.single().id)
+        }
+        assertEquals("12", wave.toMediaItem(true).toTrack().originalYandexTrackId)
+        assertEquals("batch", wave.toMediaItem(true).toTrack().rotorBatchId)
+    }
+
+    @Test fun nullReferenceIdsDoNotEnableNavigation() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":[{"id":12,"title":"Song",
+            "artists":[{"id":null,"name":"Artist"}],"albums":[{"id":null,"title":"Record"}]}]}"""))
+        val track = api.getTracksByIds("token", listOf("12")).single()
+        assertTrue(track.artistRefs.isEmpty())
+        assertTrue(track.albumRefs.isEmpty())
+    }
 
     @Test fun artistTracksParseMetadataAndPagination() = runBlocking {
         server.enqueue(MockResponse().setBody("""

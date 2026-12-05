@@ -23,6 +23,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import ru.bezkupyur.app.data.AlbumRef
+import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.SettingsStore
@@ -79,6 +81,26 @@ class PlaybackQueueTest {
         assertEquals(player.hasNextMediaItem(), state.hasNextTrack)
         assertEquals(player.hasPreviousMediaItem(), state.hasPreviousTrack)
         assertEquals(player.currentPosition, vm.progress.value.positionMs)
+    }
+
+    @Test fun trackReferencesSurviveControllerSynchronizationAndTransitions() {
+        val artists = listOf(ArtistRef(id = "7", name = "Artist"), ArtistRef(id = "8", name = "Guest"))
+        val albums = listOf(AlbumRef(id = "55", title = "Record"))
+        val original = track("a").copy(artistRefs = artists, albumRefs = albums,
+            originalYandexTrackId = "99", rotorBatchId = "batch")
+        player.setMediaItems(listOf(original.toMediaItem(true), track("b").toMediaItem()), 0, 12_000)
+        settle()
+        assertEquals(artists, vm.state.value.currentTrack?.artistRefs)
+        assertEquals(albums, vm.state.value.currentTrack?.albumRefs)
+        vm.playNext()
+        settle()
+        assertTrue(vm.state.value.currentTrack!!.artistRefs.isEmpty())
+        vm.selectQueueItem(0)
+        settle()
+        assertEquals(artists, vm.state.value.currentTrack?.artistRefs)
+        assertEquals("99", vm.state.value.currentTrack?.originalYandexTrackId)
+        assertEquals("batch", vm.state.value.currentTrack?.rotorBatchId)
+        assertSynchronized()
     }
 
     @Test fun enqueueIntoEmptyQueueStartsSingleTrack() {

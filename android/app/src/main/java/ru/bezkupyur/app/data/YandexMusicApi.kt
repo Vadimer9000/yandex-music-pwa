@@ -552,7 +552,7 @@ class YandexMusicApi(
         val albumRefs = obj.optJSONArray("albums")?.let { albums ->
             (0 until albums.length()).mapNotNull { index ->
                 val album = albums.optJSONObject(index) ?: return@mapNotNull null
-                val albumId = album.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val albumId = album.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return@mapNotNull null
                 val albumTitle = album.optString("title").takeIf(String::isNotBlank) ?: "Альбом"
                 AlbumRef(id = albumId, title = albumTitle)
             }
@@ -572,7 +572,7 @@ class YandexMusicApi(
     private fun parseArtistRefs(array: JSONArray): List<ArtistRef> =
         (0 until array.length()).mapNotNull { index ->
             val artist = array.optJSONObject(index) ?: return@mapNotNull null
-            val id = artist.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val id = artist.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return@mapNotNull null
             val name = artist.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
             ArtistRef(id = id, name = name)
         }

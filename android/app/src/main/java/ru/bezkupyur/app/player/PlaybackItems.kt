@@ -4,7 +4,10 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import org.json.JSONObject
 import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.referencesJson
+import ru.bezkupyur.app.data.withReferencesJson
 
 internal const val WAVE_QUEUE = "wave_queue"
 private const val AUDIO_URLS = "audio_urls"
@@ -18,6 +21,7 @@ internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Bui
         .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
         .setExtras(Bundle().apply {
             putBoolean(WAVE_QUEUE, wave)
+            putString("track_references", referencesJson().toString())
             putString("original_yandex_id", originalYandexTrackId)
             putString("rotor_batch_id", rotorBatchId)
             putBoolean("uncensored", isUncensored)
@@ -38,4 +42,6 @@ internal fun MediaItem.toTrack(): Track = Track(
     isUncensored = mediaMetadata.extras?.getBoolean("uncensored") == true,
     uncensoredUrls = mediaMetadata.extras?.getStringArrayList(AUDIO_URLS)?.toList().orEmpty(),
     catalogAddedAtMs = mediaMetadata.extras?.getLong("catalog_added_at_ms") ?: 0L
-)
+).withReferencesJson(runCatching {
+    JSONObject(mediaMetadata.extras?.getString("track_references") ?: "{}")
+}.getOrDefault(JSONObject()))

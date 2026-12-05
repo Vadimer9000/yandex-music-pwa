@@ -40,6 +40,7 @@ import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.data.SearchPage
 import ru.bezkupyur.app.data.SearchSection
+import ru.bezkupyur.app.data.withReferencesFrom
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.UncensoredCatalog
 import ru.bezkupyur.app.data.YandexMusicApi
@@ -153,6 +154,9 @@ class PlayerViewModel @JvmOverloads constructor(
     private var catalogSearchJob: Job? = null
     private var metadataJob: Job? = null
     private var lyricsJob: Job? = null
+    private var referenceJob: Job? = null
+    private var referenceTrackId: String? = null
+    private val recoveredReferences = mutableMapOf<String, Track>()
     private val authStore = AuthStore(application)
     private val settingsStore = SettingsStore(application)
     private val catalog = UncensoredCatalog(application, api.client)
@@ -305,6 +309,49 @@ class PlayerViewModel @JvmOverloads constructor(
             hasNextTrack = ctrl.hasNextMediaItem(), hasPreviousTrack = ctrl.hasPreviousMediaItem(),
             shuffleEnabled = ctrl.shuffleModeEnabled, repeatMode = ctrl.repeatMode, historyTracks = history,
             waveTracks = if (ctrl.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true) queue else it.waveTracks) }
+        restoreCurrentReferences(current)
+    }
+
+    private fun restoreCurrentReferences(track: Track?) {
+        val id = track?.let(::canonicalTrackId)
+        if (id != referenceTrackId) {
+            referenceJob?.cancel()
+            referenceTrackId = null
+        }
+        if (track == null || (track.artistRefs.isNotEmpty() && track.albumRefs.isNotEmpty()) ||
+            _state.value.settings.offlineMode) return
+        val token = authStore.token ?: return
+        if (referenceTrackId == id) return
+        referenceTrackId = id
+        referenceJob = viewModelScope.launch {
+            // A failed lookup leaves playback available and navigation disabled.
+            cancellableResult {
+                val remote = api.getTracksByIds(token, listOf(canonicalTrackId(track))).firstOrNull()
+                    ?: return@cancellableResult
+                if (authStore.token != token) return@cancellableResult
+                val restored = track.withReferencesFrom(remote)
+                recoveredReferences[canonicalTrackId(track)] = restored
+                if (catalog.get(remote.id) != null) cancellableResult { catalog.updateMetadata(listOf(remote)) }
+                cancellableResult { withContext(Dispatchers.IO) { offlineStore.updateReferences(restored) } }
+                val ctrl = mediaController
+                if (ctrl != null) {
+                    for (index in 0 until ctrl.mediaItemCount) {
+                        val item = ctrl.getMediaItemAt(index)
+                        val queued = item.toTrack()
+                        val updated = queued.withReferencesFrom(restored)
+                        if (updated != queued) ctrl.replaceMediaItem(index,
+                            item.buildUpon().setMediaMetadata(
+                                updated.toMediaItem(item.mediaMetadata.extras?.getBoolean(WAVE_QUEUE) == true).mediaMetadata).build())
+                    }
+                    syncControllerQueue(ctrl)
+                }
+                _state.update { state -> state.copy(
+                    currentTrack = state.currentTrack?.let(::decorateTrack),
+                    currentQueue = state.currentQueue.map(::decorateTrack),
+                    offlineTracks = state.offlineTracks.map(::decorateTrack),
+                    historyTracks = state.historyTracks.map(::decorateTrack)) }
+            }
+        }
     }
 
     private fun startProgressTicker() {
@@ -350,6 +397,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 authStore.saveAccount(token, info)
                 _state.update { it.copy(account = info) }
                 hydrateCatalogMetadata()
+                restoreCurrentReferences(_state.value.currentTrack)
                 loadWave()
                 loadMyLibrary(token, info.uid)
             }.onFailure { error ->
@@ -377,6 +425,8 @@ class PlayerViewModel @JvmOverloads constructor(
             closeArtist()
             authJob?.cancel()
             metadataJob?.cancel()
+            referenceJob?.cancel()
+            referenceTrackId = null
             waveJob?.cancel()
             playlistJob?.cancel()
             searchJob?.cancel()
@@ -395,6 +445,7 @@ class PlayerViewModel @JvmOverloads constructor(
             resumeId?.let { if (it in downloadedIds) playQueue(current.currentQueue, current.currentIndex, resumePositionMs) }
         }
         if (wasOffline && !settings.offlineMode) {
+            restoreCurrentReferences(_state.value.currentTrack)
             viewModelScope.launch {
                 catalogJob?.join()
                 refreshCatalog()
@@ -450,6 +501,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     )
                 }
                 hydrateCatalogMetadata()
+                restoreCurrentReferences(_state.value.currentTrack)
                 loadWave()
                 loadMyLibrary(clean, info.uid)
             }.onFailure { e ->
@@ -467,6 +519,8 @@ class PlayerViewModel @JvmOverloads constructor(
         closeArtist()
         authJob?.cancel()
         metadataJob?.cancel()
+        referenceJob?.cancel()
+        referenceTrackId = null
         waveJob?.cancel()
         playlistJob?.cancel()
         searchJob?.cancel()
@@ -540,7 +594,8 @@ class PlayerViewModel @JvmOverloads constructor(
         if (_state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         if (metadataJob?.isActive == true) return
-        val missing = catalog.allTracks().filter { it.durationMs <= 0 || it.coverUrl == null || it.title.startsWith("Трек ") }
+        val missing = catalog.allTracks().filter { it.durationMs <= 0 || it.coverUrl == null || it.title.startsWith("Трек ") ||
+            it.artistRefs.isEmpty() || it.albumRefs.isEmpty() }
         if (missing.isEmpty()) return
         metadataJob = viewModelScope.launch {
             cancellableResult {
@@ -558,7 +613,9 @@ class PlayerViewModel @JvmOverloads constructor(
                         catalog.get(item.mediaId)?.let { updated ->
                             // Updating metadata with the same URI preserves the loaded source and position.
                             val wave = item.mediaMetadata.extras?.getBoolean(WAVE_QUEUE) == true
-                            ctrl.replaceMediaItem(ctrl.currentMediaItemIndex, decorateTrack(updated).toMediaItem(wave))
+                            ctrl.replaceMediaItem(ctrl.currentMediaItemIndex,
+                                decorateTrack(item.toTrack().copy(title = updated.title, artists = updated.artists)
+                                    .withReferencesFrom(updated)).toMediaItem(wave))
                         }
                     }
                 }
@@ -1374,7 +1431,10 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private fun decorateTrack(track: Track): Track {
-        val decorated = durations.enrich(catalog.enrich(track))
+        val known = recoveredReferences[canonicalTrackId(track)]
+            ?: _state.value.offlineTracks.firstOrNull { canonicalTrackId(it) == canonicalTrackId(track) }
+        val referenced = if (known != null) track.withReferencesFrom(known) else track
+        val decorated = durations.enrich(catalog.enrich(referenced))
         val unc = if (track.originalYandexTrackId != null) WaveRotor.preserveOriginal(track, decorated) else decorated
         return unc.copy(
             isLiked = canonicalTrackId(track) in likedIds || track.id in likedIds,
