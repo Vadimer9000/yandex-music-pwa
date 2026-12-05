@@ -38,6 +38,7 @@ import ru.bezkupyur.app.data.PlaylistItem
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.ListeningStore
 import ru.bezkupyur.app.data.rankArtistTracks
+import ru.bezkupyur.app.data.canAutomaticallyDownload
 import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.data.SearchPage
@@ -1361,10 +1362,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     private fun canAutoDownload(track: Track): Boolean {
         val state = _state.value
-        return state.settings.autoDownload && !state.settings.offlineMode &&
-            (canonicalTrackId(track) in likedIds || track.id in likedIds) &&
-            (state.settings.cacheLimitMb == 0 ||
-                state.offlineBytes < state.settings.cacheLimitMb * 1024L * 1024L)
+        return canAutomaticallyDownload(track, state.settings, likedIds, state.offlineBytes)
     }
 
     private fun autoDownloadLikedTracks(tracks: List<Track>) {

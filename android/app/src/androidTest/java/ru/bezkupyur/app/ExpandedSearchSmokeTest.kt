@@ -384,11 +384,36 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithText("Отмена").performClick()
         compose.onNodeWithTag("full-player").assertExists()
         compose.onNodeWithTag("artist-screen").assertDoesNotExist()
-        compose.onNodeWithTag("player-artists").performClick()
+        compose.onNodeWithContentDescription("Закрыть плеер").performClick()
+        compose.onNodeWithTag("full-player").assertDoesNotExist()
+        openPlayer()
+        compose.onNodeWithText("Выберите исполнителя").assertDoesNotExist()
+        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
         compose.onNodeWithTag("player-artist:yandex:8").performScrollTo().performClick()
         assertPlayerNavigationClosed()
         compose.onNodeWithTag("artist-screen").assertExists()
         compose.onNodeWithText(playerArtists[1].name).assertExists()
+    }
+
+    @Test fun playerArtistSelectionReturnsToSearchAndKeepsMiniPlayerAtNarrowWidth() {
+        val track = Track("playing", "Текущий трек", playerArtists.joinToString { it.name },
+            artistRefs = playerArtists, albumRefs = listOf(playerAlbum))
+        render { live -> live.copy(activeTab = AppTab.SEARCH, searchQuery = "сохранённый запрос",
+            currentTrack = track, currentQueue = listOf(track), currentIndex = 0) }
+        openPlayer()
+        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
+        compose.onNodeWithTag("player-artist:yandex:8").performScrollTo().performClick()
+        assertPlayerNavigationClosed()
+        compose.onNodeWithTag("artist-screen").assertExists()
+        compose.onNodeWithText(playerArtists[1].name).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Назад к результатам поиска").performClick()
+        compose.onNodeWithTag("artist-screen").assertDoesNotExist()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Поиск")
+        compose.onNode(hasSetTextAction()).assertTextContains("сохранённый запрос")
+        compose.onNodeWithContentDescription("Открыть плеер").assertIsDisplayed()
+        openPlayer()
+        compose.onNodeWithText("Выберите исполнителя").assertDoesNotExist()
+        compose.onNodeWithTag("player-artists").assertExists()
     }
 
     @Test fun playerAlbumCaptionClosesSettingsAndOpensAlbum() {

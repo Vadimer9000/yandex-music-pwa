@@ -109,6 +109,33 @@ class StabilityTest {
         assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun unlikeKeepsDownloadedAudioAndStopsNewAutomaticRequests() = runBlocking<Unit> {
+        AuthStore(app).apply { token = "test-token"; uid = "12" }
+        val track = Track("cached-like", "Cached", "Artist")
+        val offline = OfflineStore(app, OkHttpClient())
+        server.enqueue(MockResponse().setHeader("Content-Type", "audio/mpeg").setBody(Buffer().write(audio())))
+        offline.downloadTrack(track, server.url("/cached.mp3").toString())
+        assertEquals("/cached.mp3", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+        try {
+            val vm = model()
+            vm.updateSettings(AppSettings(autoDownload = false))
+            server.enqueue(MockResponse().setBody("{}"))
+            vm.toggleLike(track)
+            assertEquals("/users/12/likes/tracks/add-multiple", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+            withTimeout(5000) { vm.state.first { it.likedTracks.size == 1 } }
+            vm.updateSettings(AppSettings(autoDownload = true))
+            server.enqueue(MockResponse().setBody("{}"))
+            vm.toggleLike(track)
+            assertEquals("/users/12/likes/tracks/remove", server.takeRequest(3, TimeUnit.SECONDS)?.path)
+            withTimeout(5000) { vm.state.first { it.likedTracks.isEmpty() } }
+            assertNull(server.takeRequest(300, TimeUnit.MILLISECONDS))
+            assertTrue(OfflineStore(app, OkHttpClient()).isDownloaded(track.id))
+            assertTrue(offline.totalBytes() >= audio().size)
+        } finally {
+            offline.deleteTrack(track.id)
+        }
+    }
+
     @Test fun disabledAutoDownloadDoesNotStartOnLikeAndManualDownloadStillWorks() = runBlocking<Unit> {
         AuthStore(app).apply { token = "test-token"; uid = "12" }
         val vm = model()

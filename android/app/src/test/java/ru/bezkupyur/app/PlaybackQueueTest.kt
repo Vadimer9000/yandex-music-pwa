@@ -136,6 +136,35 @@ class PlaybackQueueTest {
         }
     }
 
+    @Test fun switchingArtistFromAlbumClearsPreviousEntityAndKeepsSearchAndPlayback() {
+        queue("a", "b", "a", index = 1)
+        vm.search("сохранённый запрос") // No account: no network request.
+        val first = SearchArtist(ArtistRef(id = "7", name = "First"))
+        val second = SearchArtist(ArtistRef(id = "8", name = "Second"))
+        vm.openArtist(first)
+        vm.openAlbum(SearchAlbum(AlbumRef(id = "55", title = "Album")))
+        vm.openArtist(second)
+        settle()
+        val state = vm.state.value
+        assertEquals(second, state.selectedArtist)
+        assertNull(state.selectedAlbum)
+        assertNull(state.albumError)
+        assertTrue(state.albumTracks.isEmpty())
+        assertTrue(state.albumVolumes.isEmpty())
+        assertTrue(state.artistAllTracks.isEmpty())
+        assertEquals(-1, state.artistTracksPage)
+        assertFalse(state.artistTracksHasMore)
+        assertFalse(state.artistSourceRanked)
+        assertEquals("сохранённый запрос", state.searchQuery)
+        assertEquals(listOf("a", "b", "a"), ids())
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(12_000L, player.currentPosition)
+        vm.closeArtist()
+        assertNull(vm.state.value.selectedArtist)
+        assertEquals("сохранённый запрос", vm.state.value.searchQuery)
+        assertSynchronized()
+    }
+
     @Test fun enqueueIntoEmptyQueueStartsSingleTrack() {
         vm.enqueue(track("first").copy(uncensoredUrls = listOf("https://unused.invalid/audio.mp3")))
         assertEquals(listOf("first"), ids())
