@@ -85,6 +85,7 @@ import kotlinx.coroutines.delay
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.SearchAlbum
+import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.SearchSection
 import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.AudioQuality
@@ -155,7 +156,10 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         AnimatedVisibility(visibleState = visibility, enter = fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 12 },
             exit = fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 10 }) {
             CompositionLocalProvider(LocalContentColor provides Ink) {
-                FullPlayer(state, vm, artworkColor, onClose = { fullPlayer = false })
+                FullPlayer(state, vm, artworkColor, onClose = { fullPlayer = false }, onOpenArtist = { artist ->
+                    vm.openArtist(SearchArtist(artist))
+                    fullPlayer = false
+                })
             }
         }
     }
@@ -217,9 +221,13 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                     if (state.account == null) vm.openAuthDialog(true) else account = true
                 }, onOpenCatalog = { settingsOpen = false; vm.selectTab(AppTab.UNCENSORED) })
             } else if (state.selectedAlbum != null) {
-                AlbumScreen(state, vm)
+                pages.SaveableStateProvider("album:${state.selectedAlbum.ref.source}:${state.selectedAlbum.ref.id}") {
+                    AlbumScreen(state, vm)
+                }
             } else if (state.selectedArtist != null) {
-                ArtistScreen(state, vm)
+                pages.SaveableStateProvider("artist:${state.selectedArtist.ref.source}:${state.selectedArtist.ref.id}") {
+                    ArtistScreen(state, vm)
+                }
             } else pages.SaveableStateProvider(state.activeTab.name) {
                 when (state.activeTab) {
                     AppTab.WAVE -> Home(state, vm, artworkColor)
@@ -1296,7 +1304,8 @@ private fun MiniTrackText(track: Track) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Color, onClose: () -> Unit) {
+private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Color, onClose: () -> Unit,
+    onOpenArtist: (ArtistRef) -> Unit) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
     var scrubbing by remember(track.id) { mutableStateOf(false) }
@@ -1304,6 +1313,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     var showActions by remember { mutableStateOf(false) }
+    var showArtistPicker by remember { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     val downloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
     val downloading = track.id in state.downloadingIds
@@ -1318,6 +1328,14 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
     if (showLyrics) AlertDialog(onDismissRequest = { showLyrics = false },
         title = { Text("Текст трека") }, text = { Text("Текст пока недоступен для этой записи") },
         confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
+    if (showArtistPicker) AlertDialog(onDismissRequest = { showArtistPicker = false },
+        title = { Text("Выберите исполнителя") },
+        text = { Column { track.artistRefs.forEach { artist ->
+            TextButton(onClick = { showArtistPicker = false; onOpenArtist(artist) }) {
+                Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } } },
+        confirmButton = { TextButton(onClick = { showArtistPicker = false }) { Text("Отмена") } })
     if (showSource) AlertDialog(onDismissRequest = { showSource = false },
         title = { Text("Источник версии") },
         text = { Text("${track.sourceTag.ifBlank { "Без купюр" }}${track.uncensoredUrls.firstOrNull()?.let { " · ${catalogSourceLabel(it).orEmpty()}" }.orEmpty()}") },
@@ -1359,7 +1377,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                 Column(Modifier.weight(1f).padding(top = 4.dp)) {
                     Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp), color = Muted,
+                    Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp)
+                        .clickable(enabled = track.artistRefs.isNotEmpty()) { showArtistPicker = true }, color = Muted,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Box {
