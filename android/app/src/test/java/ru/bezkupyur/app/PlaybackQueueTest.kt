@@ -29,6 +29,8 @@ import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.SettingsStore
 import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.SearchArtist
+import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.player.PlayNextOrder
 import ru.bezkupyur.app.player.WAVE_QUEUE
 import ru.bezkupyur.app.player.toMediaItem
@@ -101,6 +103,26 @@ class PlaybackQueueTest {
         assertEquals("99", vm.state.value.currentTrack?.originalYandexTrackId)
         assertEquals("batch", vm.state.value.currentTrack?.rotorBatchId)
         assertSynchronized()
+    }
+
+    @Test fun entityNavigationPreservesQueuePositionAndPlaybackIntent() {
+        queue("a", "b", "a", index = 1)
+        val artist = SearchArtist(ArtistRef(id = "7", name = "Artist"))
+        val album = SearchAlbum(AlbumRef(id = "55", title = "Album"))
+        listOf(true, false).forEach { playing ->
+            player.playWhenReady = playing
+            settle()
+            listOf<() -> Unit>({ vm.openArtist(artist) }, { vm.openAlbum(album) },
+                { vm.closeAlbum() }, { vm.closeArtist() }).forEach { navigate ->
+                navigate()
+                settle()
+                assertEquals(listOf("a", "b", "a"), ids())
+                assertEquals(1, player.currentMediaItemIndex)
+                assertEquals(12_000L, player.currentPosition)
+                assertEquals(playing, player.playWhenReady)
+                assertSynchronized()
+            }
+        }
     }
 
     @Test fun enqueueIntoEmptyQueueStartsSingleTrack() {

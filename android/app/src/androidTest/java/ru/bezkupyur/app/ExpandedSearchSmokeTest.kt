@@ -343,6 +343,102 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithContentDescription("Очистить поиск треков").assertDoesNotExist()
     }
 
+    private val playerArtists = listOf(ArtistRef(id = "7", name = "Исполнитель"),
+        ArtistRef(id = "8", name = "Гость с очень длинным именем исполнителя"))
+    private val playerAlbum = AlbumRef(id = "55", title = "Альбом с очень длинным названием релиза")
+
+    private fun renderPlayer(artists: List<ArtistRef> = playerArtists, albums: List<AlbumRef> = listOf(playerAlbum),
+        selectedArtist: SearchArtist? = null) {
+        val track = Track("playing", "Текущий трек", artists.joinToString { it.name }.ifBlank { "Неизвестный" },
+            artistRefs = artists, albumRefs = albums)
+        render { live -> live.copy(currentTrack = track, currentQueue = listOf(track), currentIndex = 0,
+            isPlaying = true, selectedArtist = live.selectedArtist ?: selectedArtist) }
+    }
+
+    private fun openPlayer() {
+        compose.onNodeWithContentDescription("Открыть плеер").performClick()
+        compose.onNodeWithTag("full-player").assertExists()
+    }
+
+    private fun assertPlayerNavigationClosed() {
+        compose.onNodeWithTag("full-player").assertDoesNotExist()
+        compose.onNodeWithText("Выберите исполнителя").assertDoesNotExist()
+        compose.onNodeWithText("Перейти к альбому").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Открыть плеер").assertIsDisplayed()
+    }
+
+    @Test fun playerSingleArtistCaptionClosesSettingsAndOpensArtist() {
+        renderPlayer(artists = playerArtists.take(1))
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        openPlayer()
+        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
+        assertPlayerNavigationClosed()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Артист")
+        compose.onNodeWithTag("artist-screen").assertExists()
+    }
+
+    @Test fun playerArtistPickerCanCancelAndSelectSecondArtist() {
+        renderPlayer()
+        openPlayer()
+        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithTag("full-player").assertExists()
+        compose.onNodeWithTag("artist-screen").assertDoesNotExist()
+        compose.onNodeWithTag("player-artists").performClick()
+        compose.onNodeWithTag("player-artist:yandex:8").performScrollTo().performClick()
+        assertPlayerNavigationClosed()
+        compose.onNodeWithTag("artist-screen").assertExists()
+        compose.onNodeWithText(playerArtists[1].name).assertExists()
+    }
+
+    @Test fun playerAlbumCaptionClosesSettingsAndOpensAlbum() {
+        renderPlayer()
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        openPlayer()
+        compose.onNodeWithTag("player-album").performScrollTo().performClick()
+        assertPlayerNavigationClosed()
+        compose.onNodeWithTag("screen-title").assertTextEquals("Альбом")
+        compose.onNodeWithTag("album-screen").assertExists()
+        compose.onNodeWithText(playerAlbum.title).assertExists()
+    }
+
+    @Test fun playerMenuArtistClosesBothOverlaysAndResetsAllTracksPage() {
+        renderPlayer(selectedArtist = SearchArtist(playerArtists[1]))
+        compose.onNodeWithTag("artist-screen").performScrollToNode(hasTestTag("artist-open-tracks"))
+        compose.onNodeWithTag("artist-open-tracks").performClick()
+        openPlayer()
+        compose.onNodeWithContentDescription("Действия с треком").performScrollTo().performClick()
+        compose.onNodeWithText("Исполнитель: ${playerArtists[1].name}").performScrollTo().performClick()
+        assertPlayerNavigationClosed()
+        compose.onNodeWithTag("artist-tracks-screen").assertDoesNotExist()
+        compose.onNodeWithTag("artist-screen").assertExists()
+        // Reopening must not restore the action sheet or the artist picker.
+        openPlayer()
+        compose.onNodeWithText("Исполнитель: ${playerArtists[1].name}").assertDoesNotExist()
+        compose.onNodeWithText("Выберите исполнителя").assertDoesNotExist()
+    }
+
+    @Test fun playerMenuAlbumClosesBothOverlays() {
+        renderPlayer()
+        openPlayer()
+        compose.onNodeWithContentDescription("Действия с треком").performScrollTo().performClick()
+        compose.onNodeWithText("Перейти к альбому").performScrollTo().performClick()
+        assertPlayerNavigationClosed()
+        compose.onNodeWithTag("album-screen").assertExists()
+    }
+
+    @Test fun playerWithoutReferencesKeepsNavigationDisabled() {
+        renderPlayer(artists = emptyList(), albums = emptyList())
+        openPlayer()
+        compose.onNodeWithTag("player-artists").assertIsNotEnabled()
+        compose.onNodeWithTag("player-album").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Действия с треком").performScrollTo().performClick()
+        compose.onNodeWithText("Перейти к исполнителю").assertIsNotEnabled()
+        compose.onNodeWithText("Перейти к альбому").assertIsNotEnabled()
+        compose.onNodeWithText("Закрыть", useUnmergedTree = true).performScrollTo().performClick()
+        compose.onNodeWithTag("full-player").assertExists()
+    }
+
     private fun assertLastTrackAboveMiniPlayer(album: Boolean) {
         val tracks = (1..30).map { Track("$it", "Трек $it", "Исполнитель") }
         render { MainUiState(activeTab = AppTab.SEARCH,

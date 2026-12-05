@@ -90,6 +90,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.bezkupyur.app.data.AlbumVolume
+import ru.bezkupyur.app.data.AlbumRef
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.SearchAlbum
@@ -112,6 +113,11 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     var account by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var artistTracksOpen by rememberSaveable(state.selectedArtist?.ref?.source, state.selectedArtist?.ref?.id) { mutableStateOf(false) }
+    val closePlayerForNavigation: () -> Unit = {
+        fullPlayer = false
+        fullPlayerMounted = false
+        settingsOpen = false
+    }
     val backFromArtist: () -> Unit = {
         if (artistTracksOpen) artistTracksOpen = false else vm.closeArtist()
     }
@@ -169,8 +175,12 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             exit = fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 10 }) {
             CompositionLocalProvider(LocalContentColor provides Ink) {
                 FullPlayer(state, vm, artworkColor, onClose = { fullPlayer = false }, onOpenArtist = { artist ->
+                    closePlayerForNavigation()
+                    artistTracksOpen = false
                     vm.openArtist(SearchArtist(artist))
-                    fullPlayer = false
+                }, onOpenAlbum = { album ->
+                    closePlayerForNavigation()
+                    vm.openAlbum(SearchAlbum(album))
                 })
             }
         }
@@ -1410,7 +1420,7 @@ private fun SectionTitle(title: String) {
 @Composable
 private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewModel,
     onDismiss: () -> Unit, onDownload: () -> Unit, onSource: () -> Unit,
-    onArtist: (ArtistRef) -> Unit, onAlbum: (ru.bezkupyur.app.data.AlbumRef) -> Unit, onLyrics: () -> Unit) {
+    onArtist: (ArtistRef) -> Unit, onAlbum: (AlbumRef) -> Unit, onLyrics: () -> Unit) {
     val context = LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1617,16 +1627,26 @@ private fun MiniTrackText(track: Track) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Color, onClose: () -> Unit,
-    onOpenArtist: (ArtistRef) -> Unit) {
+    onOpenArtist: (ArtistRef) -> Unit, onOpenAlbum: (AlbumRef) -> Unit) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
     var scrubbing by remember(track.id) { mutableStateOf(false) }
     var position by remember(track.id) { mutableFloatStateOf(0f) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
-    var showActions by remember { mutableStateOf(false) }
+    var showActions by remember(track.id) { mutableStateOf(false) }
     var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    val openArtist: (ArtistRef) -> Unit = { artist ->
+        showActions = false
+        showArtistPicker = false
+        onOpenArtist(artist)
+    }
+    val openAlbum: (AlbumRef) -> Unit = { album ->
+        showActions = false
+        showArtistPicker = false
+        onOpenAlbum(album)
+    }
     val downloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
     val downloading = track.id in state.downloadingIds
     val context = LocalContext.current
@@ -1642,8 +1662,9 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
         confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
     if (showArtistPicker) AlertDialog(onDismissRequest = { showArtistPicker = false },
         title = { Text("Выберите исполнителя") },
-        text = { Column { track.artistRefs.forEach { artist ->
-            TextButton(onClick = { showArtistPicker = false; onOpenArtist(artist) }) {
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { track.artistRefs.forEach { artist ->
+            TextButton(onClick = { openArtist(artist) }, modifier = Modifier.fillMaxWidth()
+                .testTag("player-artist:${artist.source}:${artist.id}")) {
                 Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } } },
@@ -1657,7 +1678,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
             if (url != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Открыть источник") } },
         dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
-    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player").background(Brush.verticalGradient(
         listOf(lerp(BgDark, safeArtworkColor, 0.62f), lerp(BgDark, safeArtworkColor, 0.28f), BgDark)))
         .statusBarsPadding().navigationBarsPadding()) {
         val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
@@ -1690,18 +1711,26 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: Co
                     Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp)
+                        .testTag("player-artists")
                         .clickable(enabled = track.artistRefs.isNotEmpty()) {
-                            if (track.artistRefs.size == 1) onOpenArtist(track.artistRefs.first())
+                            if (track.artistRefs.size == 1) openArtist(track.artistRefs.first())
                             else showArtistPicker = true
                         }, color = Muted,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    track.albumRefs.firstOrNull()?.let { album ->
+                        Text(album.title.ifBlank { "Перейти к альбому" },
+                            Modifier.fillMaxWidth().padding(top = 4.dp).testTag("player-album")
+                                .clickable { openAlbum(album) },
+                            color = Muted, style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 Box {
                     IconButton(onClick = { showActions = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
                     if (showActions) TrackActionSheet(track, state, vm, onDismiss = { showActions = false },
                         onDownload = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
-                        onSource = { showSource = true }, onArtist = { onOpenArtist(it) },
-                        onAlbum = { vm.openAlbum(SearchAlbum(it)); onClose() }, onLyrics = {
+                        onSource = { showSource = true }, onArtist = openArtist,
+                        onAlbum = openAlbum, onLyrics = {
                             vm.loadLyrics(track)
                             showLyrics = true
                         })
