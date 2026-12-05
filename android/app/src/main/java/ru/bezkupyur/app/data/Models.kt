@@ -13,7 +13,9 @@ data class Track(
     val sourceTag: String = "",
     val originalYandexTrackId: String? = null,
     val rotorBatchId: String? = null,
-    val catalogAddedAtMs: Long = 0L
+    val catalogAddedAtMs: Long = 0L,
+    val artistRefs: List<ArtistRef> = emptyList(),
+    val albumRefs: List<AlbumRef> = emptyList()
 )
 
 enum class SearchSection { TRACKS, ARTISTS, ALBUMS }
@@ -32,7 +34,15 @@ data class AlbumRef(
 
 data class SearchArtist(
     val ref: ArtistRef,
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val description: String? = null,
+    val genres: List<String> = emptyList(),
+    val trackCount: Int? = null,
+    val directAlbumCount: Int? = null,
+    val compilationCount: Int? = null,
+    val likesCount: Int? = null,
+    val various: Boolean = false,
+    val isLiked: Boolean = false
 )
 
 data class ArtistOverview(
@@ -52,10 +62,27 @@ data class SearchAlbum(
     val artists: List<ArtistRef> = emptyList(),
     val coverUrl: String? = null,
     val year: Int? = null,
-    val type: String? = null
+    val type: String? = null,
+    val releaseDate: String? = null,
+    val genre: String? = null,
+    val trackCount: Int? = null,
+    val isCompilation: Boolean = false,
+    val isLiked: Boolean = false
 )
 
-data class AlbumOverview(val album: SearchAlbum, val tracks: List<Track>)
+data class AlbumVolume(val number: Int, val tracks: List<Track>)
+
+data class AlbumOverview(
+    val album: SearchAlbum,
+    val tracks: List<Track>,
+    val volumes: List<AlbumVolume> = emptyList()
+)
+
+data class TrackLyrics(
+    val trackId: String,
+    val text: String,
+    val format: String? = null
+)
 
 data class SearchPage<T>(
     val items: List<T>,
@@ -75,7 +102,8 @@ data class PlaylistItem(
     val kind: String,
     val title: String,
     val trackCount: Int,
-    val coverUrl: String? = null
+    val coverUrl: String? = null,
+    val revision: Long = 0L
 )
 
 data class AccountInfo(

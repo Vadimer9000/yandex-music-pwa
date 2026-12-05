@@ -13,6 +13,14 @@ data class WaveSettings(val diversity: String = "default", val moodEnergy: Strin
 data class WaveStation(val id: String = "user:onyourwave", val title: String = "Моя волна", val batchId: String? = null, val settings: WaveSettings = WaveSettings())
 data class WaveBatch(val batchId: String?, val tracks: List<Track>)
 object WaveRotor {
+    fun trackStation(trackId: String): String {
+        require(trackId.isNotBlank())
+        return "track:$trackId"
+    }
+    fun artistStation(artistId: String): String {
+        require(artistId.isNotBlank() && artistId.all(Char::isDigit))
+        return "artist:$artistId"
+    }
     fun tracksUrl(base: String, station: String, queue: String? = null): String =
         base.toHttpUrl().newBuilder().addPathSegment("rotor").addPathSegment("station")
             .addPathSegment(station).addPathSegment("tracks").addQueryParameter("settings2", "true")

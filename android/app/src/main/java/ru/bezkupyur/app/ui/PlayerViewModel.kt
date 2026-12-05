@@ -29,6 +29,7 @@ import ru.bezkupyur.app.data.WaveStation
 import ru.bezkupyur.app.data.WaveSettings
 import ru.bezkupyur.app.data.WaveRotor
 import ru.bezkupyur.app.data.AccountInfo
+import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.OfflineStore
 import ru.bezkupyur.app.data.PlaylistItem
@@ -525,7 +526,12 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    fun startTrackWave(track: Track) = startWave(WaveStation("track:${track.originalYandexTrackId ?: track.id}", "Волна по треку: ${track.title}"))
+    fun startTrackWave(track: Track) = startWave(
+        WaveStation(WaveRotor.trackStation(track.originalYandexTrackId ?: track.id), "Волна по треку: ${track.title}")
+    )
+    fun startArtistWave(artist: ArtistRef) = startWave(
+        WaveStation(WaveRotor.artistStation(artist.id), "Волна по исполнителю: ${artist.name}")
+    )
     fun startPlaylistWave(playlist: PlaylistItem? = null) {
         val uid = playlist?.uid ?: authStore.uid ?: return
         startWave(WaveStation("playlist:${uid}_${playlist?.kind ?: "3"}", "Волна по плейлисту: ${playlist?.title ?: "Мне нравится"}"))

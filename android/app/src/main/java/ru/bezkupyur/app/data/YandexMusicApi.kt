@@ -76,6 +76,17 @@ class YandexMusicApi(
             }
         }
 
+    private suspend fun getText(url: String, token: String): String = withContext(Dispatchers.IO) {
+        checkNetworkAllowed()
+        val request = requestBuilder(url, token).get().build()
+        client.newCall(request).readResponse { response ->
+            val body = response.body?.string() ?: throw IllegalStateException("Пустой ответ API")
+            if (response.code == 401 || response.code == 403) throw AuthenticationExpiredException()
+            if (!response.isSuccessful) throw IllegalStateException("API ${response.code}: Сервис временно недоступен")
+            body
+        }
+    }
+
     suspend fun getAccountStatus(token: String): AccountInfo {
         val json = getJson("$baseUrl/account/status", token).getJSONObject("result")
         val account = json.getJSONObject("account")
@@ -102,6 +113,16 @@ class YandexMusicApi(
             }
         }
         return WaveBatch(batchId, tracks)
+    }
+
+    suspend fun getTrackWave(token: String, trackId: String, queueTrackId: String? = null): WaveBatch {
+        require(trackId.isNotBlank() && trackId.all(Char::isDigit))
+        return getWave(token, WaveRotor.trackStation(trackId), queueTrackId)
+    }
+
+    suspend fun getArtistWave(token: String, artist: ArtistRef, queueTrackId: String? = null): WaveBatch {
+        require(artist.source == "yandex" && artist.id.isNotBlank() && artist.id.all(Char::isDigit))
+        return getWave(token, WaveRotor.artistStation(artist.id), queueTrackId)
     }
 
     suspend fun sendWaveFeedback(token: String, station: String, batchId: String?, payload: String) {
@@ -132,15 +153,23 @@ class YandexMusicApi(
     }
 
     suspend fun getLikedTrackIds(token: String, uid: String): List<String> {
-        val result = getJson("$baseUrl/users/$uid/likes/tracks", token).getJSONObject("result")
-        val lib = result.optJSONObject("library") ?: return emptyList()
-        val tracks = lib.optJSONArray("tracks") ?: return emptyList()
-        val ids = ArrayList<String>(tracks.length())
-        for (i in 0 until tracks.length()) {
-            val id = tracks.optJSONObject(i)?.optString("id").orEmpty()
-            if (id.isNotBlank()) ids.add(id)
+        return getLikedIds(token, uid, "tracks", "tracks")
+    }
+
+    suspend fun getLikedArtistIds(token: String, uid: String): List<String> =
+        getLikedIds(token, uid, "artists", "artists")
+
+    suspend fun getLikedAlbumIds(token: String, uid: String): List<String> =
+        getLikedIds(token, uid, "albums", "albums")
+
+    private suspend fun getLikedIds(token: String, uid: String, entity: String, key: String): List<String> {
+        val result = getJson("$baseUrl/users/$uid/likes/$entity", token).optJSONObject("result") ?: return emptyList()
+        val library = result.optJSONObject("library") ?: return emptyList()
+        val items = library.optJSONArray(key) ?: return emptyList()
+        return (0 until items.length()).mapNotNull { index ->
+            val item = items.optJSONObject(index) ?: return@mapNotNull null
+            item.opt("id")?.toString()?.takeIf(String::isNotBlank)
         }
-        return ids
     }
 
     suspend fun getTracksByIds(token: String, ids: List<String>, likedSet: Set<String> = emptySet()): List<Track> {
@@ -175,11 +204,31 @@ class YandexMusicApi(
                     kind = kind.toString(),
                     title = title,
                     trackCount = count,
-                    coverUrl = formatCover(coverUri)
+                    coverUrl = formatCover(coverUri),
+                    revision = obj.optLong("revision", 0L)
                 )
             )
         }
         return out
+    }
+
+    suspend fun addTracksToPlaylist(token: String, playlist: PlaylistItem, tracks: List<Track>): Long {
+        require(playlist.uid.isNotBlank() && playlist.kind.isNotBlank())
+        require(tracks.isNotEmpty()) { "Нужно выбрать хотя бы один трек" }
+        val playlistTracks = JSONArray()
+        tracks.forEach { track ->
+            val trackId = track.originalYandexTrackId ?: track.id
+            require(trackId.isNotBlank() && trackId.all(Char::isDigit))
+            val albumId = track.albumRefs.firstOrNull()?.id
+                ?: throw IllegalArgumentException("У трека нет ссылки на альбом")
+            playlistTracks.put(JSONObject().put("id", trackId).put("albumId", albumId))
+        }
+        val response = postFormJson(
+            "$baseUrl/users/${playlist.uid}/playlists/${playlist.kind}/tracks/add",
+            token,
+            mapOf("revision" to playlist.revision.toString(), "tracks" to playlistTracks.toString())
+        )
+        return response.optJSONObject("result")?.optLong("revision", playlist.revision) ?: playlist.revision
     }
 
     suspend fun getPlaylistTracks(
@@ -203,8 +252,8 @@ class YandexMusicApi(
         val result = searchResult(token, query, "all", page)
         return CatalogSearchPage(
             tracks = parseSearchSection(result, "tracks", page) { parseTrack(it, likedSet) },
-            artists = parseSearchSection(result, "artists", page, ::parseSearchArtist),
-            albums = parseSearchSection(result, "albums", page, ::parseSearchAlbum)
+            artists = parseSearchSection(result, "artists", page) { parseSearchArtist(it) },
+            albums = parseSearchSection(result, "albums", page) { parseSearchAlbum(it) }
         )
     }
 
@@ -219,10 +268,10 @@ class YandexMusicApi(
     ): SearchPage<Track> = searchSectionPage(token, query, "track", "tracks", page) { parseTrack(it, likedSet) }
 
     suspend fun searchArtistsPage(token: String, query: String, page: Int): SearchPage<SearchArtist> =
-        searchSectionPage(token, query, "artist", "artists", page, ::parseSearchArtist)
+        searchSectionPage(token, query, "artist", "artists", page) { parseSearchArtist(it) }
 
     suspend fun searchAlbumsPage(token: String, query: String, page: Int): SearchPage<SearchAlbum> =
-        searchSectionPage(token, query, "album", "albums", page, ::parseSearchAlbum)
+        searchSectionPage(token, query, "album", "albums", page) { parseSearchAlbum(it) }
 
     private suspend fun searchResult(token: String, query: String, type: String, page: Int): JSONObject {
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(query, "UTF-8") }
@@ -266,16 +315,30 @@ class YandexMusicApi(
         return SearchPage(items, page, total, hasNextPage)
     }
 
-    private fun parseSearchArtist(obj: JSONObject): SearchArtist? {
+    private fun parseSearchArtist(obj: JSONObject, likedIds: Set<String> = emptySet()): SearchArtist? {
         val id = obj.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return null
         val name = obj.optString("name").takeIf(String::isNotBlank) ?: return null
         val cover = obj.optJSONObject("cover")?.optString("uri")?.takeIf(String::isNotBlank)
             ?: obj.optString("coverUri").takeIf(String::isNotBlank)
             ?: obj.optString("ogImage").takeIf(String::isNotBlank)
-        return SearchArtist(ArtistRef(id = id, name = name), formatCover(cover))
+        val description = obj.optJSONObject("description")?.optString("text")
+            ?.takeIf(String::isNotBlank) ?: obj.optString("description").takeIf(String::isNotBlank)
+        val counts = obj.optJSONObject("counts")
+        return SearchArtist(
+            ref = ArtistRef(id = id, name = name),
+            coverUrl = formatCover(cover),
+            description = description,
+            genres = obj.optJSONArray("genres").stringValues(),
+            trackCount = counts?.optInt("tracks", -1)?.takeIf { it >= 0 },
+            directAlbumCount = counts?.optInt("directAlbums", -1)?.takeIf { it >= 0 },
+            compilationCount = counts?.optInt("compilations", -1)?.takeIf { it >= 0 },
+            likesCount = counts?.optInt("likes", -1)?.takeIf { it >= 0 },
+            various = obj.optBoolean("various", false),
+            isLiked = id in likedIds
+        )
     }
 
-    private fun parseSearchAlbum(obj: JSONObject): SearchAlbum? {
+    private fun parseSearchAlbum(obj: JSONObject, likedIds: Set<String> = emptySet()): SearchAlbum? {
         val id = obj.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return null
         val title = obj.optString("title").takeIf(String::isNotBlank) ?: return null
         val artists = obj.optJSONArray("artists")?.let { array ->
@@ -291,54 +354,131 @@ class YandexMusicApi(
             ?: obj.optString("ogImage").takeIf(String::isNotBlank)
         val year = obj.optInt("year", 0).takeIf { it > 0 }
         val type = obj.optString("type").takeIf(String::isNotBlank)
-        return SearchAlbum(AlbumRef(id = id, title = title), artists, formatCover(cover), year, type)
+        return SearchAlbum(
+            ref = AlbumRef(id = id, title = title),
+            artists = artists,
+            coverUrl = formatCover(cover),
+            year = year,
+            type = type,
+            releaseDate = obj.optString("releaseDate").takeIf(String::isNotBlank),
+            genre = obj.optString("genre").takeIf(String::isNotBlank),
+            trackCount = obj.optInt("trackCount", -1).takeIf { it >= 0 }
+                ?: obj.optInt("tracksCount", -1).takeIf { it >= 0 },
+            isCompilation = obj.optBoolean("isCompilation", false),
+            isLiked = id in likedIds
+        )
     }
 
-    suspend fun getAlbumOverview(token: String, ref: AlbumRef): AlbumOverview {
+    suspend fun getAlbumOverview(token: String, ref: AlbumRef, likedAlbumIds: Set<String> = emptySet()): AlbumOverview {
         require(ref.source == "yandex" && ref.id.isNotEmpty() && ref.id.all(Char::isDigit))
         val result = getJson("$baseUrl/albums/${ref.id}/with-tracks", token).getJSONObject("result")
-        val album = parseSearchAlbum(result) ?: error("Некорректные данные альбома")
+        val album = parseSearchAlbum(result, likedAlbumIds) ?: error("Некорректные данные альбома")
         val volumes = result.getJSONArray("volumes")
         // Flatten discs in source order, preserving repeated tracks and their positions.
-        val tracks = buildList {
+        val parsedVolumes = buildList {
             for (disc in 0 until volumes.length()) {
-                val volume = volumes.getJSONArray(disc)
-                for (position in 0 until volume.length()) {
-                    volume.optJSONObject(position)?.let { parseTrack(it) }?.let { add(it) }
+                val volume = volumes.optJSONArray(disc) ?: JSONArray()
+                val volumeTracks = (0 until volume.length()).mapNotNull { position ->
+                    volume.optJSONObject(position)?.let { parseTrack(it) }
                 }
+                add(AlbumVolume(disc + 1, volumeTracks))
             }
         }
-        return AlbumOverview(album, tracks)
+        val volumesWithAlbumRefs = parsedVolumes.map { volume ->
+            volume.copy(tracks = volume.tracks.map { track ->
+                if (track.albumRefs.isEmpty()) track.copy(albumRefs = listOf(album.ref)) else track
+            })
+        }
+        return AlbumOverview(album, volumesWithAlbumRefs.flatMap { it.tracks }, volumesWithAlbumRefs)
     }
 
-    suspend fun getArtistOverview(token: String, ref: ArtistRef): ArtistOverview {
+    suspend fun getArtistOverview(token: String, ref: ArtistRef, likedArtistIds: Set<String> = emptySet()): ArtistOverview {
         require(ref.source == "yandex" && ref.id.all(Char::isDigit) && ref.id.isNotEmpty())
         val result = getJson("$baseUrl/artists/${ref.id}/brief-info", token).getJSONObject("result")
-        val artist = result.optJSONObject("artist")?.let(::parseSearchArtist)
-            ?: SearchArtist(ref)
+        val artist = result.optJSONObject("artist")?.let { parseSearchArtist(it, likedArtistIds) }
+            ?: SearchArtist(ref, isLiked = ref.id in likedArtistIds)
         val popular = result.optJSONArray("popularTracks") ?: JSONArray()
         val ranked = (0 until popular.length()).mapNotNull { popular.optJSONObject(it)?.let(::parseTrack) }
         if (ranked.isNotEmpty()) return ArtistOverview(artist, ranked, sourceRanked = true)
-        val tracks = getJson("$baseUrl/artists/${ref.id}/tracks?page=0&page-size=100", token)
-            .getJSONObject("result").optJSONArray("tracks") ?: JSONArray()
-        val fallback = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.let(::parseTrack) }
+        val fallback = getArtistTracks(token, ref, page = 0).items
         return ArtistOverview(artist, fallback, sourceRanked = false)
     }
 
-    suspend fun getArtistAlbums(token: String, ref: ArtistRef, page: Int = 0): SearchPage<SearchAlbum> {
+    suspend fun getArtistTracks(
+        token: String,
+        ref: ArtistRef,
+        page: Int = 0,
+        pageSize: Int = 100,
+        likedSet: Set<String> = emptySet()
+    ): SearchPage<Track> {
+        require(ref.source == "yandex" && ref.id.isNotBlank() && ref.id.all(Char::isDigit))
+        require(page >= 0 && pageSize in 1..100)
+        val result = getJson(
+            "$baseUrl/artists/${ref.id}/tracks?page=$page&page-size=$pageSize", token
+        ).optJSONObject("result") ?: JSONObject()
+        val array = result.optJSONArray("tracks") ?: JSONArray()
+        val tracks = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let { item -> parseTrack(item, likedSet) } }
+        val pager = result.optJSONObject("pager")
+        val total = pager?.optInt("total", -1)?.takeIf { it >= 0 }
+            ?: result.optInt("total", -1).takeIf { it >= 0 }
+        val hasMore = when {
+            pager?.has("hasNextPage") == true -> pager.optBoolean("hasNextPage")
+            pager?.has("hasMore") == true -> pager.optBoolean("hasMore")
+            total != null -> (page + 1) * pageSize < total
+            else -> array.length() >= pageSize
+        }
+        return SearchPage(tracks, page, total, hasMore)
+    }
+
+    suspend fun getArtistAlbums(
+        token: String,
+        ref: ArtistRef,
+        page: Int = 0,
+        likedAlbumIds: Set<String> = emptySet()
+    ): SearchPage<SearchAlbum> {
         require(ref.source == "yandex" && ref.id.all(Char::isDigit) && ref.id.isNotEmpty())
         val result = getJson("$baseUrl/artists/${ref.id}/direct-albums?page=$page&page-size=20&sort-by=year", token)
             .getJSONObject("result")
         val array = result.optJSONArray("albums") ?: JSONArray()
-        val albums = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::parseSearchAlbum) }
+        val albums = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let { album -> parseSearchAlbum(album, likedAlbumIds) } }
         val total = result.optJSONObject("pager")?.optInt("total", -1)?.takeIf { it >= 0 }
         return SearchPage(albums, page, total, if (total != null) (page + 1) * 20 < total else array.length() == 20)
     }
 
     suspend fun setLike(token: String, uid: String, trackId: String, like: Boolean): Boolean {
+        return setLikeEntity(token, uid, "tracks", "track-ids", trackId, like)
+    }
+
+    suspend fun setArtistLike(token: String, uid: String, artistId: String, like: Boolean): Boolean =
+        setLikeEntity(token, uid, "artists", "artist-ids", artistId, like)
+
+    suspend fun setAlbumLike(token: String, uid: String, albumId: String, like: Boolean): Boolean =
+        setLikeEntity(token, uid, "albums", "album-ids", albumId, like)
+
+    private suspend fun setLikeEntity(
+        token: String,
+        uid: String,
+        entity: String,
+        idParameter: String,
+        id: String,
+        like: Boolean
+    ): Boolean {
+        require(uid.isNotBlank() && id.isNotBlank() && id.all(Char::isDigit))
         val action = if (like) "add-multiple" else "remove"
-        postFormJson("$baseUrl/users/$uid/likes/tracks/$action", token, mapOf("track-ids" to trackId))
+        postFormJson("$baseUrl/users/$uid/likes/$entity/$action", token, mapOf(idParameter to id))
         return true
+    }
+
+    suspend fun getTrackLyrics(token: String, trackId: String, format: String = "LRC"): TrackLyrics? {
+        require(trackId.isNotBlank() && trackId.all(Char::isDigit))
+        require(format == "LRC" || format == "TEXT")
+        val result = getJson("$baseUrl/tracks/$trackId/lyrics?format=$format", token).optJSONObject("result")
+            ?: return null
+        val inlineLyrics = result.optString("text").takeIf(String::isNotBlank)
+            ?: result.optString("fullLyrics").takeIf(String::isNotBlank)
+        val text = inlineLyrics ?: result.optString("downloadUrl").takeIf(String::isNotBlank)?.let { getText(it, token) }
+            ?: return null
+        return TrackLyrics(trackId, text, result.optString("format").takeIf(String::isNotBlank) ?: format)
     }
 
     suspend fun resolveYandexAudioUrl(
@@ -386,15 +526,38 @@ class YandexMusicApi(
         val durationMs = obj.optLong("durationMs", 0L)
         val coverUri = obj.optString("coverUri").takeIf { it.isNotBlank() }
             ?: obj.optJSONArray("albums")?.optJSONObject(0)?.optString("coverUri")?.takeIf { it.isNotBlank() }
+        val artistRefs = parseArtistRefs(artistsArr)
+        val albumRefs = obj.optJSONArray("albums")?.let { albums ->
+            (0 until albums.length()).mapNotNull { index ->
+                val album = albums.optJSONObject(index) ?: return@mapNotNull null
+                val albumId = album.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val albumTitle = album.optString("title").takeIf(String::isNotBlank) ?: "Альбом"
+                AlbumRef(id = albumId, title = albumTitle)
+            }
+        }.orEmpty()
         return Track(
             id = id,
             title = fullTitle,
             artists = artists,
             durationMs = durationMs,
             coverUrl = formatCover(coverUri),
-            isLiked = id in likedSet
+            isLiked = id in likedSet,
+            artistRefs = artistRefs,
+            albumRefs = albumRefs
         )
     }
+
+    private fun parseArtistRefs(array: JSONArray): List<ArtistRef> =
+        (0 until array.length()).mapNotNull { index ->
+            val artist = array.optJSONObject(index) ?: return@mapNotNull null
+            val id = artist.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val name = artist.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            ArtistRef(id = id, name = name)
+        }
+
+    private fun JSONArray?.stringValues(): List<String> = this?.let { array ->
+        (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+    }.orEmpty()
 
     private fun formatCover(coverUri: String?): String? {
         if (coverUri.isNullOrBlank()) return null
