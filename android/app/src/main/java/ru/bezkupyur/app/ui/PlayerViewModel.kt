@@ -78,7 +78,14 @@ data class MainUiState(
     val albumLoading: Boolean = false,
     val albumError: String? = null,
     val artistTracks: List<Track> = emptyList(),
+    val artistAllTracks: List<Track> = emptyList(),
+    val artistTracksPage: Int = -1,
+    val artistTracksHasMore: Boolean = false,
+    val artistTracksLoading: Boolean = false,
+    val artistTracksError: String? = null,
     val artistAlbums: List<SearchAlbum> = emptyList(),
+    val artistSimilar: List<SearchArtist> = emptyList(),
+    val artistListenCounts: Map<String, Long> = emptyMap(),
     val artistLoading: Boolean = false,
     val artistError: String? = null,
     val artistAlbumsLoading: Boolean = false,
@@ -134,6 +141,9 @@ class PlayerViewModel @JvmOverloads constructor(
     private var listenSeconds = 0.0
     private var listenRecorded = false
     private var artistJob: Job? = null
+    private var artistTracksJob: Job? = null
+    private var artistSimilarJob: Job? = null
+    private var artistLikeJob: Job? = null
     private var albumJob: Job? = null
     private var artistAlbumsJob: Job? = null
     private var catalogSearchJob: Job? = null
@@ -153,6 +163,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var mediaController: Player? = null
     private var playerListener: Player.Listener? = null
     private val likedIds = HashSet<String>()
+    private val likedArtistIds = HashSet<String>()
     private val controllerReady = CompletableDeferred<Player>()
     private var searchJob: Job? = null
     private val searchMoreJobs = mutableMapOf<SearchSection, Job>()
@@ -302,6 +313,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     if (listenSeconds >= 30.0) {
                         _state.value.currentTrack?.let { listeningStore.record(canonicalTrackId(it)) }
                         listenRecorded = true
+                        _state.update { state -> state.copy(artistListenCounts = listeningStore.counts()) }
                     }
                 }
                 if (ctrl?.isPlaying == true && wavePlaying != null) playedSeconds += (now - lastTick) / 1000.0
@@ -462,6 +474,7 @@ class PlayerViewModel @JvmOverloads constructor(
         finishWaveTrack(false)
         authStore.clear()
         likedIds.clear()
+        likedArtistIds.clear()
         _state.update {
             it.copy(
                 account = null,
@@ -614,8 +627,17 @@ class PlayerViewModel @JvmOverloads constructor(
         _state.update { it.copy(isLoadingLibrary = true) }
         cancellableResult {
             val ids = api.getLikedTrackIds(token, uid)
+            val artistIds = try {
+                api.getLikedArtistIds(token, uid)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
             likedIds.clear()
             likedIds.addAll(ids)
+            likedArtistIds.clear()
+            likedArtistIds.addAll(artistIds)
             val liked = api.getTracksByIds(token, ids, likedIds).map { decorateTrack(it) }
             val playlists = api.getPlaylists(token, uid)
             _state.update {
@@ -681,17 +703,28 @@ class PlayerViewModel @JvmOverloads constructor(
     fun closeArtist() {
         closeAlbum()
         artistJob?.cancel()
+        artistTracksJob?.cancel()
+        artistSimilarJob?.cancel()
+        artistLikeJob?.cancel()
         artistAlbumsJob?.cancel()
-        _state.update { it.copy(selectedArtist = null, artistTracks = emptyList(), artistAlbums = emptyList(),
-            artistLoading = false, artistAlbumsLoading = false, artistError = null, artistAlbumsError = null) }
+        _state.update { it.copy(selectedArtist = null, artistTracks = emptyList(), artistAllTracks = emptyList(),
+            artistAlbums = emptyList(), artistSimilar = emptyList(), artistLoading = false,
+            artistTracksLoading = false, artistAlbumsLoading = false, artistError = null,
+            artistTracksError = null, artistAlbumsError = null) }
     }
 
     fun openArtist(artist: SearchArtist) {
         closeAlbum()
         artistJob?.cancel()
+        artistTracksJob?.cancel()
+        artistSimilarJob?.cancel()
+        artistLikeJob?.cancel()
         artistAlbumsJob?.cancel()
-        _state.update { it.copy(selectedArtist = artist, artistTracks = emptyList(), artistAlbums = emptyList(),
-            artistLoading = true, artistError = null, artistAlbumsError = null, artistAlbumsLoading = false,
+        _state.update { it.copy(selectedArtist = artist, artistTracks = emptyList(), artistAllTracks = emptyList(),
+            artistTracksPage = -1, artistTracksHasMore = false, artistTracksLoading = false,
+            artistTracksError = null, artistAlbums = emptyList(), artistSimilar = artist.similarArtists.map { SearchArtist(it) },
+            artistListenCounts = listeningStore.counts(), artistLoading = true, artistError = null,
+            artistAlbumsError = null, artistAlbumsLoading = false,
             artistAlbumsPage = -1, artistAlbumsHasMore = false, artistSourceRanked = false) }
         val token = authStore.token
         if (token == null || _state.value.settings.offlineMode) {
@@ -700,17 +733,85 @@ class PlayerViewModel @JvmOverloads constructor(
             return
         }
         artistJob = viewModelScope.launch {
-            cancellableResult { api.getArtistOverview(token, artist.ref) }.onSuccess { overview ->
+            cancellableResult { api.getArtistOverview(token, artist.ref, likedArtistIds) }.onSuccess { overview ->
                 val tracks = rankArtistTracks(overview.popularTracks, overview.sourceRanked, listeningStore.counts())
                     .map(::decorateTrack)
-                _state.update { it.copy(selectedArtist = overview.artist.copy(coverUrl = overview.artist.coverUrl ?: artist.coverUrl),
-                    artistTracks = tracks, artistLoading = false, artistSourceRanked = overview.sourceRanked) }
+                _state.update { it.copy(selectedArtist = overview.artist.copy(
+                    coverUrl = overview.artist.coverUrl ?: artist.coverUrl,
+                    similarArtists = overview.artist.similarArtists.ifEmpty { artist.similarArtists }),
+                    artistTracks = tracks, artistSimilar = overview.artist.similarArtists
+                        .ifEmpty { artist.similarArtists }.map { SearchArtist(it) },
+                    artistLoading = false, artistSourceRanked = overview.sourceRanked) }
             }.onFailure { error ->
                 _state.update { it.copy(artistLoading = false, artistError = "Не удалось загрузить популярные треки") }
                 if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
             }
         }
+        loadArtistTracks()
         loadArtistAlbums()
+        loadSimilarArtists(artist.ref)
+    }
+
+    fun loadArtistTracks() {
+        val current = _state.value
+        val artist = current.selectedArtist ?: return
+        val token = authStore.token ?: return
+        if (current.artistTracksLoading || (!current.artistTracksHasMore && current.artistTracksPage >= 0) ||
+            current.settings.offlineMode) return
+        val page = current.artistTracksPage + 1
+        _state.update { it.copy(artistTracksLoading = true, artistTracksError = null) }
+        artistTracksJob = viewModelScope.launch {
+            cancellableResult { api.getArtistTracks(token, artist.ref, page, likedSet = likedIds) }.onSuccess { result ->
+                _state.update { state ->
+                    if (state.selectedArtist?.ref != artist.ref) state else state.copy(
+                        artistAllTracks = (state.artistAllTracks + result.items.map(::decorateTrack))
+                            .distinctBy { it.originalYandexTrackId ?: it.id },
+                        artistTracksPage = page, artistTracksHasMore = result.hasNextPage,
+                        artistTracksLoading = false
+                    )
+                }
+            }.onFailure { error ->
+                _state.update { state ->
+                    if (state.selectedArtist?.ref != artist.ref) state else state.copy(
+                        artistTracksLoading = false, artistTracksError = "Не удалось загрузить список треков")
+                }
+                if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
+            }
+        }
+    }
+
+    private fun loadSimilarArtists(ref: ArtistRef) {
+        val token = authStore.token ?: return
+        artistSimilarJob = viewModelScope.launch {
+            cancellableResult { api.getSimilarArtists(token, ref, likedArtistIds) }.onSuccess { artists ->
+                if (artists.isNotEmpty()) _state.update { state ->
+                    if (state.selectedArtist?.ref == ref) state.copy(artistSimilar = artists) else state
+                }
+            }
+        }
+    }
+
+    fun toggleArtistLike() {
+        val artist = _state.value.selectedArtist ?: return
+        val token = authStore.token ?: run {
+            _state.update { it.copy(statusMessage = "Войдите в аккаунт, чтобы отметить исполнителя") }
+            return
+        }
+        val uid = authStore.uid ?: return
+        if (artistLikeJob?.isActive == true) return
+        val liked = !artist.isLiked
+        _state.update { it.copy(selectedArtist = artist.copy(isLiked = liked)) }
+        artistLikeJob = viewModelScope.launch {
+            cancellableResult { api.setArtistLike(token, uid, artist.ref.id, liked) }.onSuccess {
+                if (liked) likedArtistIds.add(artist.ref.id) else likedArtistIds.remove(artist.ref.id)
+            }.onFailure {
+                _state.update { state ->
+                    if (state.selectedArtist?.ref != artist.ref) state else state.copy(
+                        selectedArtist = state.selectedArtist?.copy(isLiked = artist.isLiked),
+                        statusMessage = "Не удалось изменить отметку исполнителя")
+                }
+            }
+        }
     }
 
     fun loadArtistAlbums() {

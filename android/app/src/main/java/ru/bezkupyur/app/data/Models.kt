@@ -42,7 +42,8 @@ data class SearchArtist(
     val compilationCount: Int? = null,
     val likesCount: Int? = null,
     val various: Boolean = false,
-    val isLiked: Boolean = false
+    val isLiked: Boolean = false,
+    val similarArtists: List<ArtistRef> = emptyList()
 )
 
 data class ArtistOverview(

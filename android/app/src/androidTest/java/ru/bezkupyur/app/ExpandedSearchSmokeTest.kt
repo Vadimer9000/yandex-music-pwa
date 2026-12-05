@@ -109,6 +109,54 @@ class ExpandedSearchSmokeTest {
         assertLastTrackAboveMiniPlayer(album = true)
     }
 
+    @Test fun artistSectionsAndControlsRenderAtNarrowWidth() {
+        val artist = SearchArtist(ArtistRef(id = "artist", name = "Исполнитель"),
+            description = "Подробное описание исполнителя для проверки раскрытия текста.",
+            genres = listOf("рок"), similarArtists = listOf(ArtistRef(id = "similar", name = "Похожий")))
+        val popular = (1..7).map { Track("popular-$it", "Хит $it", "Исполнитель") }
+        val tracks = listOf(Track("match", "Нужная песня", "Исполнитель"),
+            Track("other", "Другая песня", "Исполнитель"), Track("known", "Знакомая песня", "Исполнитель"))
+        val releases = listOf(
+            SearchAlbum(AlbumRef(id = "album", title = "Последний альбом"), year = 2025, type = "album"),
+            SearchAlbum(AlbumRef(id = "single", title = "Сингл"), year = 2024, type = "single"),
+            SearchAlbum(AlbumRef(id = "compilation", title = "Сборник"), year = 2023, type = "compilation", isCompilation = true)
+        )
+        render { MainUiState(activeTab = AppTab.SEARCH, selectedArtist = artist,
+            artistTracks = popular, artistAllTracks = tracks, artistAlbums = releases,
+            artistListenCounts = mapOf("known" to 1L),
+            artistSimilar = listOf(SearchArtist(ArtistRef(id = "similar", name = "Похожий")))) }
+
+        compose.onNodeWithTag("artist-waveform").assertExists()
+        compose.onNodeWithTag("artist-listen").assertExists()
+        compose.onNodeWithTag("artist-wave").assertExists()
+        compose.onNodeWithTag("artist-like").assertExists()
+        compose.onNodeWithText("Новый релиз").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Топ-5").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Хит 5").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Хит 6").assertDoesNotExist()
+        compose.onNodeWithText("Знакомые треки").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Читать полностью").performScrollTo().performClick()
+        compose.onNodeWithText("Свернуть").assertExists()
+
+        compose.onNodeWithTag("artist-full-tracks").performScrollTo()
+        compose.onNodeWithTag("artist-track-sort").performClick()
+        compose.onNodeWithText("По названию").performClick()
+        compose.onNodeWithText("По названию").assertExists()
+        compose.onNodeWithTag("artist-track-search").performTextInput("Нужная")
+        compose.onNodeWithText("Нужная песня").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Другая песня").assertDoesNotExist()
+
+        compose.onNodeWithTag("artist-releases").performScrollTo()
+        compose.onNodeWithTag("artist-release-filter:2").performClick()
+        compose.onNodeWithTag("artist-release-filter:2").assertIsSelected()
+        compose.onNodeWithTag("album-card:single").performScrollTo()
+        compose.onNodeWithTag("album-card:single").assertExists()
+        compose.onNodeWithTag("album-card:compilation").assertDoesNotExist()
+        compose.onNodeWithTag("artist-similar-artists").performScrollTo()
+        compose.onNodeWithTag("artist-similar-artists").assertExists()
+        compose.onNodeWithText("Похожий").assertIsDisplayed()
+    }
+
     private fun assertLastTrackAboveMiniPlayer(album: Boolean) {
         val tracks = (1..30).map { Track("$it", "Трек $it", "Исполнитель") }
         render { MainUiState(activeTab = AppTab.SEARCH,

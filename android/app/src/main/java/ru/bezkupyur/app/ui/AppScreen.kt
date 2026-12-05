@@ -729,13 +729,49 @@ private fun SearchArtistRow(artist: SearchArtist, onClick: () -> Unit) {
 @Composable
 private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
     val artist = state.selectedArtist ?: return
+    var trackQuery by rememberSaveable(artist.ref.id) { mutableStateOf("") }
+    var trackSort by rememberSaveable(artist.ref.id) { mutableIntStateOf(0) }
+    var sortExpanded by remember { mutableStateOf(false) }
+    var releaseFilter by rememberSaveable(artist.ref.id) { mutableIntStateOf(0) }
+    var descriptionExpanded by rememberSaveable(artist.ref.id) { mutableStateOf(false) }
+    val trackSortLabels = listOf("Порядок каталога", "По названию", "По длительности", "По прослушиваниям")
+    val filteredTracks = remember(state.artistAllTracks, trackQuery, trackSort, state.artistListenCounts) {
+        val matching = state.artistAllTracks.filter {
+            trackQuery.isBlank() || it.title.contains(trackQuery.trim(), ignoreCase = true) ||
+                it.artists.contains(trackQuery.trim(), ignoreCase = true)
+        }
+        when (trackSort) {
+            1 -> matching.sortedWith(compareBy<Track> { it.title.lowercase(java.util.Locale.ROOT) }
+                .thenBy { it.artists.lowercase(java.util.Locale.ROOT) })
+            2 -> matching.sortedBy { it.durationMs }
+            3 -> matching.sortedByDescending { state.artistListenCounts[it.originalYandexTrackId ?: it.id] ?: 0L }
+            else -> matching
+        }
+    }
+    val familiarTracks = remember(state.artistAllTracks, state.artistListenCounts) {
+        state.artistAllTracks.filter { (state.artistListenCounts[it.originalYandexTrackId ?: it.id] ?: 0L) > 0L }
+    }
+    val newestFirstReleases = remember(state.artistAlbums) {
+        state.artistAlbums.sortedByDescending { it.releaseDate?.takeIf(String::isNotBlank) ?: it.year?.toString().orEmpty() }
+    }
+    val releases = remember(newestFirstReleases, releaseFilter) {
+        newestFirstReleases.filter { album ->
+            val type = album.type.orEmpty().lowercase(java.util.Locale.ROOT)
+            when (releaseFilter) {
+                1 -> !album.isCompilation && !type.contains("single") && !type.contains("сингл") && !type.contains("compilation")
+                2 -> type.contains("single") || type.contains("сингл")
+                3 -> album.isCompilation || type.contains("compilation") || type.contains("сборник")
+                else -> true
+            }
+        }
+    }
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("artist-screen"),
-        contentPadding = PaddingValues(bottom = 24.dp)) {
+        contentPadding = PaddingValues(bottom = 96.dp)) {
         item(key = "artist-header") {
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 var failed by remember(artist.coverUrl) { mutableStateOf(false) }
-                Box(Modifier.size(200.dp).clip(CircleShape).background(CardDark), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Person, null, Modifier.size(72.dp), tint = Muted)
+                Box(Modifier.size(156.dp).clip(CircleShape).background(CardDark), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Person, null, Modifier.size(64.dp), tint = Muted)
                     if (!failed && artist.coverUrl != null) AsyncImage(model = artist.coverUrl,
                         contentDescription = "Фото: ${artist.ref.name}", contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(), onError = { failed = true })
@@ -744,45 +780,122 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 16.dp).semantics { heading() })
                 Text("Артист", color = Muted, modifier = Modifier.padding(top = 4.dp))
-                Button(onClick = { vm.playArtistTracks() }, enabled = state.artistTracks.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) {
-                    Icon(Icons.Default.PlayArrow, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Слушать популярное")
+                if (artist.genres.isNotEmpty()) Text(artist.genres.take(3).joinToString(" · "), color = Muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                artist.likesCount?.let { Text("${it} отметок нравится", color = Muted, style = MaterialTheme.typography.bodySmall) }
+                ArtistWaveform(Modifier.padding(top = 14.dp).testTag("artist-waveform"))
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { vm.playArtistTracks() }, enabled = state.artistTracks.isNotEmpty(),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist-listen")) {
+                        Icon(Icons.Default.PlayArrow, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Слушать", maxLines = 1)
+                    }
+                    OutlinedButton(onClick = { vm.startArtistWave(artist.ref) }, modifier = Modifier.weight(1f)
+                        .heightIn(min = 48.dp).testTag("artist-wave")) {
+                        Icon(Icons.Default.GraphicEq, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Волна", maxLines = 1)
+                    }
+                    IconButton(onClick = vm::toggleArtistLike, modifier = Modifier.testTag("artist-like")) {
+                        Icon(if (artist.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (artist.isLiked) "Убрать из любимых артистов" else "Добавить в любимые артисты",
+                            tint = if (artist.isLiked) MaterialTheme.colorScheme.primary else Muted)
+                    }
+                }
+                artist.description?.takeIf(String::isNotBlank)?.let { description ->
+                    Text(description, maxLines = if (descriptionExpanded) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                            .testTag("artist-description"))
+                    TextButton(onClick = { descriptionExpanded = !descriptionExpanded }, modifier = Modifier.align(Alignment.Start)) {
+                        Text(if (descriptionExpanded) "Свернуть" else "Читать полностью")
+                    }
+                }
+            }
+        }
+        newestFirstReleases.firstOrNull()?.let { newest ->
+            item(key = "artist-new-release") {
+                Column(Modifier.testTag("artist-new-release")) {
+                    SectionTitle("Новый релиз")
+                    SearchAlbumRow(newest) { vm.openAlbum(newest) }
                 }
             }
         }
         item(key = "popular-title") {
-            SectionTitle("Популярные треки")
-            if (state.artistTracks.isNotEmpty()) Text(
-                if (state.artistSourceRanked) "По популярности в каталоге" else "По прослушиваниям в приложении",
-                color = Muted, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            Column(Modifier.testTag("artist-top-five")) {
+                SectionTitle("Топ-5")
+                if (state.artistTracks.isNotEmpty()) Text(
+                    if (state.artistSourceRanked) "По популярности в каталоге" else "По прослушиваниям в приложении",
+                    color = Muted, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
         }
         if (state.artistLoading) item(key = "artist-loading") { LoadingTracks() }
         state.artistError?.let { error ->
             item(key = "artist-error") { SearchErrorRow(error) { vm.openArtist(artist) } }
         }
-        itemsIndexed(state.artistTracks, key = { _, track -> "artist-track:${track.id}" }) { index, track ->
+        itemsIndexed(state.artistTracks.take(5), key = { _, track -> "artist-popular:${track.id}" }) { index, track ->
             TrackRow(track, state, vm, onPlay = { vm.playArtistTracks(index) })
         }
         if (!state.artistLoading && state.artistError == null && state.artistTracks.isEmpty()) {
             item(key = "artist-no-tracks") { EmptyState("Треков пока нет", "В каталоге нет доступных треков артиста") }
         }
-        item(key = "artist-albums-title") { SectionTitle("Альбомы") }
-        if (state.artistAlbums.isNotEmpty()) item(key = "artist-albums") {
-            androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.artistAlbums, key = { it.ref.id }) { album ->
-                    Column(Modifier.width(152.dp).clip(RoundedCornerShape(8.dp)).clickable { vm.openAlbum(album) }
-                        .testTag("album-card:${album.ref.id}")) {
-                        CoverArt(album.coverUrl, Modifier.size(152.dp))
-                        Text(album.ref.title, style = MaterialTheme.typography.titleSmall, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-                        Text(album.year?.toString() ?: "Альбом", color = Muted, style = MaterialTheme.typography.bodySmall)
+        if (familiarTracks.isNotEmpty()) {
+            item(key = "artist-familiar-title") { SectionTitle("Знакомые треки") }
+            itemsIndexed(familiarTracks, key = { _, track -> "artist-familiar:${track.id}" }) { _, track ->
+                TrackRow(track, state, vm, onPlay = { vm.playQueue(familiarTracks, familiarTracks.indexOf(track)) })
+            }
+        }
+
+        item(key = "artist-tracks-controls") {
+            Column(Modifier.testTag("artist-full-tracks")) {
+                SectionTitle("Все треки")
+                OutlinedTextField(value = trackQuery, onValueChange = { trackQuery = it }, singleLine = true,
+                    label = { Text("Найти трек") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("artist-track-search"))
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    TextButton(onClick = { sortExpanded = true }, modifier = Modifier.testTag("artist-track-sort")) {
+                        Icon(Icons.Default.Sort, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(trackSortLabels[trackSort])
+                    }
+                    DropdownMenu(expanded = sortExpanded, onDismissRequest = { sortExpanded = false }) {
+                        trackSortLabels.forEachIndexed { index, label ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { trackSort = index; sortExpanded = false })
+                        }
                     }
                 }
             }
+        }
+        if (state.artistTracksLoading && state.artistAllTracks.isEmpty()) item(key = "artist-full-loading") { LoadingTracks() }
+        state.artistTracksError?.let { error -> item(key = "artist-full-error") { SearchErrorRow(error, vm::loadArtistTracks) } }
+        itemsIndexed(filteredTracks, key = { _, track -> "artist-full:${track.originalYandexTrackId ?: track.id}" }) { index, track ->
+            TrackRow(track, state, vm, onPlay = { vm.playQueue(filteredTracks, index, source = artist.ref.name) })
+        }
+        if (!state.artistTracksLoading && !state.artistTracksHasMore && filteredTracks.isEmpty() && state.artistTracksError == null) {
+            item(key = "artist-full-empty") { EmptyState("Треков не найдено", "Измените запрос или проверьте список треков артиста") }
+        }
+        if (state.artistTracksLoading && state.artistAllTracks.isNotEmpty()) item(key = "artist-full-loading-more") { LoadingTracks() }
+        if (state.artistTracksHasMore && !state.artistTracksLoading) {
+            item(key = "artist-full-more") { SearchMoreButton(false, vm::loadArtistTracks) }
+        }
+
+        item(key = "artist-releases-heading") {
+            Column(Modifier.testTag("artist-releases")) {
+                SectionTitle("Релизы")
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Все", "Альбомы", "Синглы", "Сборники").forEachIndexed { index, title ->
+                        FilterChip(selected = releaseFilter == index, onClick = { releaseFilter = index },
+                            label = { Text(title) }, modifier = Modifier.testTag("artist-release-filter:$index"))
+                    }
+                }
+            }
+        }
+        items(releases, key = { "artist-release:${it.ref.id}" }) { album -> SearchAlbumRow(album) { vm.openAlbum(album) } }
+        if (state.artistAlbums.isNotEmpty() && releases.isEmpty()) {
+            item(key = "artist-releases-filter-empty") { EmptyState("Нет релизов этой категории", "Выберите другой фильтр") }
         }
         if (state.artistAlbumsLoading) item(key = "artist-albums-loading") { LoadingTracks() }
         state.artistAlbumsError?.let { error ->
@@ -794,6 +907,40 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel) {
         if (!state.artistLoading && !state.artistAlbumsLoading && state.artistAlbumsError == null &&
             state.artistError == null && state.artistAlbums.isEmpty()) {
             item(key = "artist-no-albums") { EmptyState("Альбомов пока нет", "Релизы появятся здесь, когда будут доступны в каталоге") }
+        }
+        if (state.artistSimilar.isNotEmpty()) {
+            item(key = "artist-similar") {
+                Column(Modifier.testTag("artist-similar-artists")) {
+                    SectionTitle("Похожие исполнители")
+                    androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(state.artistSimilar, key = { "similar:${it.ref.id}" }) { similar ->
+                            Column(Modifier.width(112.dp).clickable { vm.openArtist(similar) }.padding(bottom = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(88.dp).clip(CircleShape).background(CardDark), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Person, null, tint = Muted)
+                                    similar.coverUrl?.let { AsyncImage(it, "Фото: ${similar.ref.name}",
+                                        Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                                }
+                                Text(similar.ref.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistWaveform(modifier: Modifier = Modifier) {
+    val heights = listOf(10, 18, 25, 14, 30, 20, 12, 27, 16, 32, 18, 24, 11, 28, 16, 22, 9)
+    Row(modifier.fillMaxWidth().height(34.dp), horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically) {
+        heights.forEachIndexed { index, height ->
+            Box(Modifier.padding(horizontal = 2.dp).width(3.dp).height(height.dp)
+                .clip(RoundedCornerShape(2.dp)).background(if (index % 3 == 0) MaterialTheme.colorScheme.primary else Muted))
         }
     }
 }

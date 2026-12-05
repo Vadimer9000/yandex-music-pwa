@@ -334,8 +334,30 @@ class YandexMusicApi(
             compilationCount = counts?.optInt("compilations", -1)?.takeIf { it >= 0 },
             likesCount = counts?.optInt("likes", -1)?.takeIf { it >= 0 },
             various = obj.optBoolean("various", false),
-            isLiked = id in likedIds
+            isLiked = id in likedIds,
+            similarArtists = (obj.optJSONArray("similarArtists") ?: obj.optJSONArray("similarArtistsIds"))
+                .let { array ->
+                    if (array == null) emptyList() else (0 until array.length()).mapNotNull { index ->
+                        val item = array.optJSONObject(index) ?: return@mapNotNull null
+                        val similarId = item.opt("id")?.toString()?.takeIf(String::isNotBlank)
+                            ?: return@mapNotNull null
+                        val similarName = item.optString("name").takeIf(String::isNotBlank)
+                            ?: return@mapNotNull null
+                        ArtistRef(id = similarId, name = similarName)
+                    }
+                }
         )
+    }
+
+    suspend fun getSimilarArtists(token: String, ref: ArtistRef, likedArtistIds: Set<String> = emptySet()): List<SearchArtist> {
+        require(ref.source == "yandex" && ref.id.isNotBlank() && ref.id.all(Char::isDigit))
+        val result = getJson("$baseUrl/artists/${ref.id}/similar", token).opt("result")
+        val array = when (result) {
+            is JSONArray -> result
+            is JSONObject -> result.optJSONArray("artists") ?: result.optJSONArray("similarArtists")
+            else -> null
+        } ?: return emptyList()
+        return (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let { artist -> parseSearchArtist(artist, likedArtistIds) } }
     }
 
     private fun parseSearchAlbum(obj: JSONObject, likedIds: Set<String> = emptySet()): SearchAlbum? {
