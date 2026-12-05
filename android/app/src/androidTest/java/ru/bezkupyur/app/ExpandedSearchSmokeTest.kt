@@ -222,7 +222,9 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithText("Свернуть").assertExists()
 
         compose.onNodeWithTag("artist-full-tracks").assertDoesNotExist()
-        scrollToArtistNode(hasTestTag("artist-open-tracks")).performClick()
+        val cardPosition = scrollToArtistNode(hasTestTag("artist-open-tracks"))
+            .fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("artist-open-tracks").performClick()
         compose.onNodeWithTag("artist-tracks-screen").assertExists()
         compose.onNodeWithTag("artist-screen").assertDoesNotExist()
         fun scrollToTracksNode(matcher: SemanticsMatcher): SemanticsNodeInteraction {
@@ -241,6 +243,13 @@ class ExpandedSearchSmokeTest {
 
         compose.onNodeWithContentDescription("Назад к артисту").performClick()
         compose.onNodeWithTag("artist-tracks-screen").assertDoesNotExist()
+        org.junit.Assert.assertEquals(cardPosition,
+            compose.onNodeWithTag("artist-open-tracks").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+        scrollToArtistNode(hasText("Свернуть")).assertIsDisplayed()
+        scrollToArtistNode(hasTestTag("artist-open-tracks")).performClick()
+        scrollToTracksNode(hasTestTag("artist-track-search")).assertTextContains("Нужная")
+        compose.onNodeWithTag("artist-track-sort").assertTextContains("По названию")
+        compose.onNodeWithContentDescription("Назад к артисту").performClick()
         scrollToArtistNode(hasTestTag("artist-release-filter:2")).performClick()
         // Filtering changes the lazy list size and can move the controls out of composition.
         scrollToArtistNode(hasTestTag("artist-release-filter:2")).assertIsSelected()
@@ -248,6 +257,90 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithTag("album-card:compilation").assertDoesNotExist()
         scrollToArtistNode(hasText("Похожий")).assertIsDisplayed()
         compose.onNodeWithTag("artist-similar-artists").assertExists()
+    }
+
+    @Test fun artistTrackSortsUseSourceOrderTitleDurationAndListens() {
+        val first = Track("1", "Яркая песня", "Исполнитель", durationMs = 200000)
+        val second = Track("2", "Алая песня", "Исполнитель", durationMs = 100000)
+        render { MainUiState(selectedArtist = SearchArtist(ArtistRef(id = "7", name = "Исполнитель")),
+            artistTracks = listOf(first, second), artistAllTracks = listOf(second, first),
+            artistSourceRanked = true, artistListenCounts = mapOf("2" to 5L)) }
+        compose.onNodeWithTag("artist-screen").performScrollToNode(hasTestTag("artist-open-tracks"))
+        compose.onNodeWithTag("artist-open-tracks").performClick()
+        fun assertOrder(upper: String, lower: String) {
+            compose.onNodeWithTag("artist-tracks-screen").performScrollToNode(hasText(lower))
+            val upperBounds = compose.onNodeWithText(upper).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val lowerBounds = compose.onNodeWithText(lower).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("Incorrect track order", upperBounds.bottom <= lowerBounds.top)
+        }
+        assertOrder(first.title, second.title)
+        listOf("По названию", "По длительности", "По прослушиваниям").forEach { label ->
+            compose.onNodeWithTag("artist-tracks-screen").performScrollToNode(hasTestTag("artist-track-sort"))
+            compose.onNodeWithTag("artist-track-sort").performClick()
+            compose.onNodeWithText(label).performClick()
+            assertOrder(second.title, first.title)
+        }
+    }
+
+    @Test fun artistTracksPaginationKeepsSearchAndShowsRecoverableErrors() {
+        val first = Track("1", "Первая песня", "Исполнитель")
+        val next = Track("2", "Искомая песня", "Исполнитель")
+        val state = mutableStateOf(MainUiState(selectedArtist = SearchArtist(ArtistRef(id = "7", name = "Исполнитель")),
+            artistAllTracks = listOf(first), artistTracksHasMore = true))
+        render { state.value }
+        compose.onNodeWithTag("artist-screen").performScrollToNode(hasTestTag("artist-open-tracks"))
+        compose.onNodeWithTag("artist-open-tracks").performClick()
+        compose.onNodeWithText("Порядок каталога").assertExists()
+        compose.onNodeWithTag("artist-track-search").performTextInput("Искомая")
+        compose.onNodeWithTag("artist-track-search").performImeAction()
+        fun scroll(matcher: SemanticsMatcher): SemanticsNodeInteraction {
+            compose.onNodeWithTag("artist-tracks-screen").performScrollToNode(matcher)
+            return compose.onNode(matcher).performScrollTo()
+        }
+        scroll(hasText("Треков не найдено")).assertIsDisplayed()
+        scroll(hasText("Загрузить ещё")).assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(artistTracksLoading = true) }
+        compose.onNodeWithText("Загрузить ещё").assertDoesNotExist()
+        compose.onNodeWithText("Треков не найдено").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(artistTracksLoading = false, artistTracksError = "Ошибка страницы")
+        }
+        scroll(hasText("Ошибка страницы", substring = true)).assertIsDisplayed()
+        scroll(hasText("Повторить")).assertHasClickAction()
+        compose.onNodeWithText("Загрузить ещё").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(artistTracksError = null, artistAllTracks = listOf(first, next),
+                artistTracksHasMore = false, artistTracksPage = 1)
+        }
+        scroll(hasText(next.title)).assertIsDisplayed()
+        compose.onNodeWithText(first.title).assertDoesNotExist()
+        scroll(hasTestTag("artist-track-search")).assertTextContains("Искомая")
+        compose.onNodeWithContentDescription("Очистить поиск треков").performClick()
+        scroll(hasText(first.title)).assertIsDisplayed()
+        compose.onNodeWithText("Загрузить ещё").assertDoesNotExist()
+    }
+
+    @Test fun artistScreensDoNotShareSavedFiltersAcrossArtists() {
+        val state = mutableStateOf(MainUiState(selectedArtist = SearchArtist(ArtistRef(id = "7", name = "Первый"))))
+        render { state.value }
+        fun openTracks() {
+            compose.onNodeWithTag("artist-screen").performScrollToNode(hasTestTag("artist-open-tracks"))
+            compose.onNodeWithTag("artist-open-tracks").performClick()
+        }
+        openTracks()
+        compose.onNodeWithTag("artist-track-search").performTextInput("старый запрос")
+        compose.onNodeWithTag("artist-track-search").performImeAction()
+        compose.onNodeWithContentDescription("Назад к артисту").performClick()
+        compose.onNodeWithTag("artist-screen").performScrollToNode(hasTestTag("artist-release-filter:2"))
+        compose.onNodeWithTag("artist-release-filter:2").performClick()
+        compose.runOnIdle {
+            state.value = state.value.copy(selectedArtist = SearchArtist(ArtistRef(id = "8", name = "Второй")))
+        }
+        compose.onNodeWithTag("artist-screen").performScrollToNode(hasTestTag("artist-release-filter:0"))
+        compose.onNodeWithTag("artist-release-filter:0").assertIsSelected()
+        openTracks()
+        compose.onNodeWithTag("artist-track-search").assertTextContains("Найти трек")
+        compose.onNodeWithContentDescription("Очистить поиск треков").assertDoesNotExist()
     }
 
     private fun assertLastTrackAboveMiniPlayer(album: Boolean) {

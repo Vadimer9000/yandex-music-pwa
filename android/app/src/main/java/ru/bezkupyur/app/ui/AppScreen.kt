@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +88,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.SearchArtist
@@ -235,11 +237,10 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                     AlbumScreen(state, vm)
                 }
             } else if (state.selectedArtist != null) {
-                pages.SaveableStateProvider("artist:${state.selectedArtist.ref.source}:${state.selectedArtist.ref.id}") {
-                    pages.SaveableStateProvider(if (artistTracksOpen) "artist-tracks" else "artist-card") {
-                        if (artistTracksOpen) ArtistTracksScreen(state, vm)
-                        else ArtistScreen(state, vm, onOpenTracks = { artistTracksOpen = true })
-                    }
+                val artistKey = "artist:${state.selectedArtist.ref.source}:${state.selectedArtist.ref.id}"
+                pages.SaveableStateProvider("$artistKey:${if (artistTracksOpen) "tracks" else "card"}") {
+                    if (artistTracksOpen) ArtistTracksScreen(state, vm)
+                    else ArtistScreen(state, vm, onOpenTracks = { artistTracksOpen = true })
                 }
             } else pages.SaveableStateProvider(state.activeTab.name) {
                 when (state.activeTab) {
@@ -745,6 +746,8 @@ private fun ArtistTracksScreen(state: MainUiState, vm: PlayerViewModel) {
     var trackQuery by rememberSaveable(artist.ref.id) { mutableStateOf("") }
     var trackSort by rememberSaveable(artist.ref.id) { mutableIntStateOf(0) }
     var sortExpanded by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val trackSortLabels = listOf(if (state.artistSourceRanked) "По популярности" else "Порядок каталога", "По названию", "По длительности", "По прослушиваниям")
     val filteredTracks = remember(state.artistAllTracks, state.artistTracks, state.artistSourceRanked, trackQuery, trackSort, state.artistListenCounts) {
@@ -763,16 +766,30 @@ private fun ArtistTracksScreen(state: MainUiState, vm: PlayerViewModel) {
             else -> matching
         }
     }
-    LazyColumn(modifier = Modifier.fillMaxSize().testTag("artist-tracks-screen"),
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("artist-tracks-screen"), state = listState,
         contentPadding = PaddingValues(bottom = 96.dp)) {
         item(key = "artist-tracks-controls") {
             Column(Modifier.testTag("artist-full-tracks")) {
                 SectionTitle("Все треки")
-                OutlinedTextField(value = trackQuery, onValueChange = { trackQuery = it }, singleLine = true,
+                Text(artist.ref.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                OutlinedTextField(value = trackQuery, onValueChange = {
+                    trackQuery = it
+                    scope.launch { listState.scrollToItem(0) }
+                }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                     label = { Text("Найти трек") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                    trailingIcon = {
+                        if (trackQuery.isNotEmpty()) IconButton(onClick = {
+                            trackQuery = ""
+                            scope.launch { listState.scrollToItem(0) }
+                        }) { Icon(Icons.Default.Close, "Очистить поиск треков") }
+                    },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("artist-track-search"))
+                if (state.artistTracksHasMore) Text("Поиск и сортировка по загруженным трекам",
+                    style = MaterialTheme.typography.bodySmall, color = Muted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                     TextButton(onClick = { sortExpanded = true }, modifier = Modifier.testTag("artist-track-sort")) {
                         Icon(Icons.Default.Sort, null)
@@ -781,25 +798,34 @@ private fun ArtistTracksScreen(state: MainUiState, vm: PlayerViewModel) {
                     }
                     DropdownMenu(expanded = sortExpanded, onDismissRequest = { sortExpanded = false }) {
                         trackSortLabels.forEachIndexed { index, label ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = { trackSort = index; sortExpanded = false })
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                trackSort = index
+                                sortExpanded = false
+                                scope.launch { listState.scrollToItem(0) }
+                            })
                         }
                     }
                 }
             }
         }
         if (state.artistTracksLoading && state.artistAllTracks.isEmpty()) item(key = "artist-full-loading") { LoadingTracks() }
-        state.artistTracksError?.let { error -> item(key = "artist-full-error") { SearchErrorRow(error, vm::loadArtistTracks) } }
         itemsIndexed(filteredTracks, key = { _, track -> "artist-full:${track.originalYandexTrackId ?: track.id}" }) { index, track ->
             TrackRow(track, state, vm, onPlay = { vm.playQueue(filteredTracks, index, source = artist.ref.name) })
         }
-        if (!state.artistTracksLoading && !state.artistTracksHasMore && filteredTracks.isEmpty() && state.artistTracksError == null) {
-            item(key = "artist-full-empty") { EmptyState("Треков не найдено", "Измените запрос или проверьте список треков артиста") }
+        if (!state.artistTracksLoading && filteredTracks.isEmpty() && state.artistTracksError == null) {
+            item(key = "artist-full-empty") {
+                EmptyState("Треков не найдено", if (state.artistTracksHasMore)
+                    "В загруженных треках нет совпадений. Загрузите ещё или измените запрос"
+                    else "Измените запрос или проверьте список треков артиста")
+            }
         }
         if (state.artistTracksLoading && state.artistAllTracks.isNotEmpty()) item(key = "artist-full-loading-more") { LoadingTracks() }
-        if (state.artistTracksHasMore && !state.artistTracksLoading) {
+        state.artistTracksError?.let { error ->
+            item(key = "artist-full-error") { SearchErrorRow(error, vm::loadArtistTracks) }
+        }
+        if (state.artistTracksHasMore && !state.artistTracksLoading && state.artistTracksError == null) {
             item(key = "artist-full-more") { SearchMoreButton(false, vm::loadArtistTracks) }
         }
-
     }
 }
 

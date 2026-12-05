@@ -156,6 +156,48 @@ class StabilityTest {
         assertEquals("0", server.takeRequest().requestUrl?.queryParameter("page"))
     }
 
+    @Test fun artistTrackPagesRetryWithoutLosingLoadedTracksOrDuplicatingRows() = runBlocking {
+        AuthStore(app).token = "test-token"
+        val nextPageRequests = java.util.concurrent.atomic.AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                return when {
+                    path.endsWith("/brief-info") -> MockResponse().setBody(
+                        """{"result":{"artist":{"id":"34","name":"Artist"},
+                            "popularTracks":[{"id":"1","title":"First"}]}}""")
+                    path.endsWith("/tracks") && request.requestUrl?.queryParameter("page") == "0" ->
+                        MockResponse().setBody("""{"result":{"tracks":[{"id":"1","title":"First"}],
+                            "pager":{"hasNextPage":true}}}""")
+                    path.endsWith("/tracks") -> {
+                        if (nextPageRequests.incrementAndGet() == 1) MockResponse().setResponseCode(400)
+                        else MockResponse().setBody("""{"result":{"tracks":[{"id":"1","title":"First"},
+                            {"id":"2","title":"Second"}],"pager":{"hasNextPage":false}}}""")
+                    }
+                    else -> MockResponse().setBody("""{"result":{}}""")
+                }
+            }
+        }
+        val vm = model()
+        vm.updateSettings(AppSettings())
+        vm.openArtist(SearchArtist(ArtistRef(id = "34", name = "Artist")))
+        withTimeout(5000) { vm.state.first { it.artistTracksPage == 0 && !it.artistLoading } }
+        assertEquals(listOf("1"), vm.state.value.artistAllTracks.map { it.id })
+        vm.loadArtistTracks()
+        withTimeout(5000) { vm.state.first { it.artistTracksError != null } }
+        assertEquals(0, vm.state.value.artistTracksPage)
+        assertEquals(listOf("1"), vm.state.value.artistAllTracks.map { it.id })
+        assertTrue(vm.state.value.artistTracksHasMore)
+        vm.loadArtistTracks()
+        withTimeout(5000) { vm.state.first { it.artistTracksPage == 1 && !it.artistTracksLoading } }
+        assertNull(vm.state.value.artistTracksError)
+        assertEquals(listOf("1", "2"), vm.state.value.artistAllTracks.map { it.id })
+        assertFalse(vm.state.value.artistTracksHasMore)
+        vm.loadArtistTracks()
+        assertEquals(2, nextPageRequests.get())
+        assertFalse(vm.state.value.artistTracksLoading)
+    }
+
     @Test fun closingArtistRejectsDelayedResponsesAndPreservesSearch() = runBlocking {
         AuthStore(app).token = "test-token"
         server.dispatcher = object : Dispatcher() {
