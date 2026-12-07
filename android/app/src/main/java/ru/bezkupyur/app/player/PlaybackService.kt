@@ -24,6 +24,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -112,7 +113,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun changeLike(track: Track?, desired: Boolean): ListenableFuture<SessionResult> {
         if (track == null || !likes.canChange(track))
-            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+            return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
         if (likes.isLiked(track) == desired)
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         val result = SettableFuture.create<SessionResult>()
@@ -120,13 +121,13 @@ class PlaybackService : MediaSessionService() {
             try {
                 api.offlineMode = settingsStore.settings.offlineMode
                 val changed = likes.toggle(track, api)
-                result.set(SessionResult(if (changed == null) SessionResult.RESULT_ERROR_INVALID_STATE else SessionResult.RESULT_SUCCESS))
+                result.set(SessionResult(if (changed == null) SessionError.ERROR_INVALID_STATE else SessionResult.RESULT_SUCCESS))
             } catch (error: CancellationException) {
                 result.cancel(false)
                 throw error
             } catch (error: Exception) {
                 result.set(SessionResult(if (error is AuthenticationExpiredException)
-                    SessionResult.RESULT_ERROR_SESSION_AUTHENTICATION_EXPIRED else SessionResult.RESULT_ERROR_IO))
+                    SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED else SessionError.ERROR_IO))
             }
         }
         return result
@@ -156,7 +157,7 @@ class PlaybackService : MediaSessionService() {
         override fun onSetRating(session: MediaSession, controller: MediaSession.ControllerInfo,
             mediaId: String, rating: Rating): ListenableFuture<SessionResult> {
             if (rating !is ThumbRating || !rating.isRated)
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
             val item = session.player.currentMediaItem?.takeIf { it.mediaId == mediaId }
             return changeLike(item?.toTrack(), rating.isThumbsUp)
         }

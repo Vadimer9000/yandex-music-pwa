@@ -15,6 +15,7 @@ import androidx.media3.common.ThumbRating
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -86,19 +87,19 @@ class MediaSessionSmokeTest {
                     Track("456", "Other", "Artist").toMediaItem()))
             }
             awaitLike(true)
-            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+            assertEquals(SessionError.ERROR_INVALID_STATE, result {
                 controller.sendCustomCommand(SessionCommand(PlaybackService.UNLIKE, Bundle.EMPTY), Bundle.EMPTY)
             })
-            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+            assertEquals(SessionError.ERROR_INVALID_STATE, result {
                 controller.setRating(ThumbRating(false))
             })
-            assertEquals(SessionResult.RESULT_ERROR_BAD_VALUE, result {
+            assertEquals(SessionError.ERROR_BAD_VALUE, result {
                 controller.setRating(ThumbRating())
             })
-            assertEquals(SessionResult.RESULT_ERROR_BAD_VALUE, result {
+            assertEquals(SessionError.ERROR_BAD_VALUE, result {
                 controller.setRating(HeartRating(true))
             })
-            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+            assertEquals(SessionError.ERROR_INVALID_STATE, result {
                 controller.setRating("456", ThumbRating(true))
             })
             awaitLike(true)
@@ -108,7 +109,7 @@ class MediaSessionSmokeTest {
             }
             compose.runOnIdle { controller.seekToNextMediaItem() }
             awaitLike(false)
-            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+            assertEquals(SessionError.ERROR_INVALID_STATE, result {
                 controller.sendCustomCommand(SessionCommand(PlaybackService.LIKE, Bundle.EMPTY), Bundle.EMPTY)
             })
             awaitLike(false)
@@ -116,7 +117,7 @@ class MediaSessionSmokeTest {
             awaitLike(true)
             compose.runOnIdle { auth.clear() }
             awaitLike(false)
-            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+            assertEquals(SessionError.ERROR_INVALID_STATE, result {
                 controller.sendCustomCommand(SessionCommand(PlaybackService.LIKE, Bundle.EMPTY), Bundle.EMPTY)
             })
             compose.runOnIdle { controller.clearMediaItems() }
@@ -127,7 +128,7 @@ class MediaSessionSmokeTest {
                 }
                 empty.get()
             }
-            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+            assertEquals(SessionError.ERROR_INVALID_STATE, result {
                 controller.sendCustomCommand(SessionCommand(PlaybackService.LIKE, Bundle.EMPTY), Bundle.EMPTY)
             })
         } finally {
