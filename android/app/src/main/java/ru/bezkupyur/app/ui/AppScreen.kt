@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -1841,6 +1842,44 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                     PlayerLikeIcon(track.isLiked, "Мне нравится")
                 }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically) {
+                val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
+                IconButton(onClick = vm::cycleRepeat, modifier = Modifier.size(48.dp).semantics {
+                    stateDescription = when (state.repeatMode) {
+                        Player.REPEAT_MODE_ONE -> "Повтор одного трека"
+                        Player.REPEAT_MODE_ALL -> "Повтор очереди"
+                        else -> "Повтор выключен"
+                    }
+                }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            "Повтор", tint = if (repeatActive) Accent else Muted)
+                        Box(Modifier.padding(top = 3.dp).size(4.dp).background(
+                            if (repeatActive) Accent else Color.Transparent, CircleShape))
+                    }
+                }
+                IconButton(onClick = vm::toggleShuffle, modifier = Modifier.size(48.dp).semantics {
+                    selected = state.shuffleEnabled
+                    stateDescription = if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено"
+                }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Shuffle, "Перемешать", tint = if (state.shuffleEnabled) Accent else Muted)
+                        Box(Modifier.padding(top = 3.dp).size(4.dp).background(
+                            if (state.shuffleEnabled) Accent else Color.Transparent, CircleShape))
+                    }
+                }
+                IconButton(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
+                    enabled = !downloading, modifier = Modifier.size(48.dp).semantics {
+                        stateDescription = if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Не скачано"
+                    }) {
+                    if (downloading) CircularProgressIndicator(Modifier.size(24.dp).semantics {
+                        contentDescription = "Скачивание трека"
+                    }, color = Accent, strokeWidth = 2.dp)
+                    else Icon(if (downloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                        if (downloaded) "Удалить офлайн" else "Скачать", tint = if (downloaded) Accent else Muted)
+                }
+            }
             val chipScroll = rememberScrollState()
             val chipFadeColor = BgDark
             Row(Modifier.fillMaxWidth().drawWithContent {
@@ -1856,22 +1895,6 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                     topLeft = androidx.compose.ui.geometry.Offset(size.width - edge, 0f),
                     size = androidx.compose.ui.geometry.Size(edge, size.height))
             }.horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = state.repeatMode != Player.REPEAT_MODE_OFF, onClick = vm::cycleRepeat,
-                    label = { Text(if (state.repeatMode == Player.REPEAT_MODE_ONE) "Повтор · 1" else "Повтор") },
-                    shape = RoundedCornerShape(50),
-                    colors = FilterChipDefaults.filterChipColors(containerColor = Color.White.copy(alpha = 0.035f),
-                        labelColor = Muted, selectedContainerColor = Color.White.copy(alpha = 0.12f), selectedLabelColor = Ink),
-                    border = BorderStroke(1.dp, Hairline))
-                FilterChip(selected = state.shuffleEnabled, onClick = vm::toggleShuffle,
-                    label = { Text("Перемешать") }, shape = RoundedCornerShape(50),
-                    colors = FilterChipDefaults.filterChipColors(containerColor = Color.White.copy(alpha = 0.035f),
-                        labelColor = Muted, selectedContainerColor = Color.White.copy(alpha = 0.12f), selectedLabelColor = Ink),
-                    border = BorderStroke(1.dp, Hairline))
-                AssistChip(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
-                    enabled = !downloading, shape = RoundedCornerShape(50),
-                    colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted),
-                    border = BorderStroke(1.dp, Hairline),
-                    label = { Text(if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Скачать") })
                 AssistChip(onClick = { vm.loadLyrics(track); showLyrics = true }, label = { Text("Текст") }, shape = RoundedCornerShape(50),
                     colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted),
                     border = BorderStroke(1.dp, Hairline))
