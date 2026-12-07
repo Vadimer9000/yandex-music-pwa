@@ -57,6 +57,15 @@ class PlaybackProgressSeekTest {
             }
             val preview = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
             assertEquals(if (layout == LayoutDirection.Ltr) 0.9f else 0.1f, preview, 0.06f)
+            // Slider consumes drag events; subsequent moves must keep the preview alive.
+            timeline.performTouchInput {
+                moveTo(Offset(width * 0.65f, centerY))
+            }
+            val continuedPreview = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+            assertEquals(if (layout == LayoutDirection.Ltr) 0.65f else 0.35f, continuedPreview, 0.06f)
+            compose.runOnIdle {
+                assertEquals(continuedPreview, seeks.last(), 0.001f)
+            }
             timeline.performTouchInput { up() }
             compose.runOnIdle { assertTrue(seeks.all { it.isFinite() && it in 0f..1f }) }
             val restored = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current

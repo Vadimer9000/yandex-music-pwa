@@ -8,7 +8,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -143,7 +142,11 @@ fun PlaybackProgress(
                             pass = PointerEventPass.Initial,
                         )
                         pointerPressed = true
-                        waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                        // Observe release without treating Slider's consumed drag
+                        // events as cancellation: the preview must survive moves.
+                        do {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        } while (event.changes.any { it.pressed })
                         pointerPressed = false
                         seekPreview = null
                     }
