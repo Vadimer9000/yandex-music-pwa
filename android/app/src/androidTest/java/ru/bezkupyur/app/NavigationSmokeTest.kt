@@ -3,20 +3,20 @@ package ru.bezkupyur.app
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import ru.bezkupyur.app.data.AccountInfo
-import androidx.compose.runtime.collectAsState
-import ru.bezkupyur.app.ui.MusicTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import ru.bezkupyur.app.data.AccountInfo
 import ru.bezkupyur.app.ui.AppScreen
+import ru.bezkupyur.app.ui.MusicTheme
 import ru.bezkupyur.app.ui.PlayerViewModel
 
 @RunWith(AndroidJUnit4::class)
@@ -44,11 +44,20 @@ class NavigationSmokeTest {
             }
         }
         compose.onNodeWithTag("wave-card").assertIsDisplayed()
+        compose.onNodeWithTag("wave-artwork-background").assertExists()
+        listOf("all", "active", "calm").forEach { mood ->
+            compose.onNodeWithTag("wave-mood-$mood").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        }
+        compose.onNodeWithTag("wave-mood-all").assertIsSelected()
         compose.onNodeWithText("Сейчас в волне").assertDoesNotExist()
         compose.onNodeWithText("Треков пока нет").assertDoesNotExist()
         compose.onNodeWithText("Список «Моя волна» скрыт", substring = true).assertDoesNotExist()
         compose.onNode(hasText("Моя волна") and hasClickAction()).performScrollTo().assertIsDisplayed()
         compose.runOnIdle { showList.value = true }
+        compose.onNodeWithTag("wave-artwork-background").assertDoesNotExist()
+        listOf("all", "active", "calm").forEach { mood ->
+            compose.onNodeWithTag("wave-mood-$mood").performScrollTo().assertIsDisplayed()
+        }
         compose.onNodeWithText("Сейчас в волне").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Треков пока нет").performScrollTo().assertIsDisplayed()
     }
