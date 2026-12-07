@@ -1099,6 +1099,7 @@ private fun SearchAlbumRow(album: SearchAlbum, onClick: () -> Unit) {
 private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
     val album = state.selectedAlbum ?: return
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     var query by rememberSaveable(album.ref.id, state.linkNavigationId) { mutableStateOf("") }
     val matchingIndices = remember(state.albumTracks, query) {
         val search = query.trim()
@@ -1172,6 +1173,8 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
         }
         item(key = "album-search") {
             OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                 label = { Text("Найти трек в альбоме") }, leadingIcon = { Icon(Icons.Default.Search, null) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("album-track-search"))
         }

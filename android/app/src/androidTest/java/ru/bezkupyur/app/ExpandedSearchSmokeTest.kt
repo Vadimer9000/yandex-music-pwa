@@ -232,6 +232,7 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithText("Закрыть", useUnmergedTree = true).performScrollTo().performClick()
 
         scroll(hasTestTag("album-track-search")).performTextInput("Нужная")
+        compose.onNodeWithTag("album-track-search").performImeAction()
         scroll(hasTestTag("album-track:1")).assertIsDisplayed()
         compose.onNode(hasTestTag("track-number") and hasAnyAncestor(hasTestTag("album-track:1")),
             useUnmergedTree = true).assertTextEquals("2")
@@ -239,8 +240,10 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithTag("album-track:2").assertDoesNotExist()
         compose.onNodeWithText("Диск 2").assertDoesNotExist()
         scroll(hasTestTag("album-track-search")).performTextReplacement("нет совпадений")
+        compose.onNodeWithTag("album-track-search").performImeAction()
         scroll(hasText("Треков не найдено")).assertIsDisplayed()
         scroll(hasTestTag("album-track-search")).performTextClearance()
+        compose.onNodeWithTag("album-track-search").performImeAction()
         scroll(hasTestTag("album-track:2")).assertIsSelected()
     }
 
