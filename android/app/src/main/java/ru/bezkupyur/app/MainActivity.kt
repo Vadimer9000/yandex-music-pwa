@@ -12,6 +12,8 @@ import android.hardware.SensorManager
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,7 +46,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -67,13 +69,12 @@ class MainActivity : ComponentActivity() {
             }
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightStatusBars = false
                     isAppearanceLightNavigationBars = !dark
                 }
                 if (Build.VERSION.SDK_INT < 35) {
                     val barColor = if (dark) android.graphics.Color.rgb(11, 11, 14)
                     else android.graphics.Color.rgb(245, 245, 247)
-                    window.statusBarColor = barColor
                     window.navigationBarColor = barColor
                 }
             }

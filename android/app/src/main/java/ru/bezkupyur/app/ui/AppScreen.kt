@@ -71,6 +71,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -184,6 +187,15 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         onDismissRequest = { fullPlayer = false },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 29) window.isStatusBarContrastEnforced = false
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+            }
+        }
         val visibility = remember { MutableTransitionState(false) }
         visibility.targetState = fullPlayer
         AnimatedVisibility(visibleState = visibility, enter = fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 12 },
@@ -201,97 +213,119 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         }
     }
 
-    Scaffold(containerColor = BgDark, snackbarHost = {
-        SnackbarHost(snackbar) { data ->
-            Surface(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = CardDark,
-                contentColor = Ink,
-                border = BorderStroke(1.dp, Hairline),
-                shadowElevation = 12.dp
-            ) {
-                Snackbar(data, shape = RoundedCornerShape(16.dp), containerColor = Color.Transparent,
-                    contentColor = Ink, actionColor = Accent, dismissActionContentColor = Muted)
-            }
+    val waveBackground = !settingsOpen && state.selectedAlbum == null &&
+        state.selectedArtist == null && state.activeTab == AppTab.WAVE
+    val backgroundColor = BgDark
+    val atmosphereHeight = with(LocalDensity.current) { 360.dp.toPx() }
+    Box(Modifier.fillMaxSize().background(backgroundColor).drawBehind {
+        if (waveBackground) {
+            drawRect(Brush.verticalGradient(
+                listOf(artworkColor.value.copy(alpha = 0.19f), Color.Transparent),
+                endY = atmosphereHeight))
         }
-    }, topBar = {
-        Row(Modifier.fillMaxWidth().background(BgDark.copy(alpha = 0.96f)).statusBarsPadding()
-            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (!settingsOpen && state.selectedAlbum != null) IconButton(onClick = vm::closeAlbum) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
-            } else if (!settingsOpen && state.selectedArtist != null) IconButton(onClick = backFromArtist) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, if (artistTracksOpen) "Назад к артисту" else "Назад к результатам поиска")
-            } else if (state.activeTab == AppTab.OFFLINE) IconButton(onClick = { vm.selectTab(AppTab.MY) }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад к медиатеке")
-            }
-            Text(if (settingsOpen) "Настройки" else if (state.selectedAlbum != null) "Альбом" else if (state.selectedArtist != null) { if (artistTracksOpen) "Все треки" else "Артист" } else state.activeTab.title, style = MaterialTheme.typography.headlineLarge,
-                modifier = Modifier.weight(1f).testTag("screen-title").semantics { heading() })
-            if (!settingsOpen && (state.activeTab == AppTab.UNCENSORED ||
-                    (state.activeTab == AppTab.WAVE && state.account == null))) IconButton(onClick = vm::refreshCatalog, enabled = !state.isRefreshingCatalog) {
-                if (state.isRefreshingCatalog) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Refresh, "Обновить каталог", tint = Muted)
-            }
-            if (!settingsOpen && state.activeTab == AppTab.OFFLINE) IconButton(onClick = { storageManager = true }) {
-                Icon(Icons.Default.Storage, "Управление хранилищем", tint = Muted)
-            }
-            if (settingsOpen) IconButton(onClick = { settingsOpen = false }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Muted)
-            } else IconButton(onClick = { settingsOpen = true }) {
-                Icon(Icons.Default.Settings, "Настройки", tint = Muted)
-            }
-        }
-    }, bottomBar = {
-        Column {
-            // Retain content until the disappearance transition has finished.
-            var lastMiniState by remember { mutableStateOf(state) }
-            SideEffect { if (state.currentTrack != null) lastMiniState = state }
-            AnimatedVisibility(visible = state.currentTrack != null,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it },
-                exit = fadeOut(tween(120)) + slideOutVertically(tween(200)) { it }) {
-                MiniPlayer(if (state.currentTrack != null) state else lastMiniState, vm, artworkColor) {
-                    fullPlayer = true
+    }) {
+        Scaffold(containerColor = Color.Transparent, snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Surface(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = CardDark,
+                    contentColor = Ink,
+                    border = BorderStroke(1.dp, Hairline),
+                    shadowElevation = 12.dp
+                ) {
+                    Snackbar(data, shape = RoundedCornerShape(16.dp), containerColor = Color.Transparent,
+                        contentColor = Ink, actionColor = Accent, dismissActionContentColor = Muted)
                 }
             }
-            PrimaryNavigation(state.activeTab, state.settings.showUncensoredTab) { tab -> settingsOpen = false; vm.selectTab(tab) }
-        }
-    }) { padding ->
-        // Scaffold reserves the measured mini-player + navigation height; lists add breathing room inside it.
-        val route = when {
-            settingsOpen -> "settings"
-            state.selectedAlbum != null -> "album:${state.selectedAlbum.ref.source}:${state.selectedAlbum.ref.id}"
-            state.selectedArtist != null -> "artist:${state.selectedArtist.ref.source}:${state.selectedArtist.ref.id}:$artistTracksOpen"
-            else -> state.activeTab.name
-        }
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
-            .screenEntrance(route)) {
-            if (settingsOpen) {
-                SettingsScreen(state, vm, onClearCache = { clearCacheConfirmation = true }, onOpenAccount = {
-                    if (state.account == null) vm.openAuthDialog(true) else account = true
-                }, onOpenCatalog = { settingsOpen = false; vm.selectTab(AppTab.UNCENSORED) })
-            } else if (state.selectedAlbum != null) {
-                pages.SaveableStateProvider("album:${state.selectedAlbum.ref.source}:${state.selectedAlbum.ref.id}") {
-                    AlbumScreen(state, vm)
+        }, topBar = {
+            Row(Modifier.fillMaxWidth().statusBarsPadding()
+                .background(if (waveBackground) Color.Transparent else BgDark.copy(alpha = 0.96f))
+                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (!settingsOpen && state.selectedAlbum != null) IconButton(onClick = vm::closeAlbum) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад")
+                } else if (!settingsOpen && state.selectedArtist != null) IconButton(onClick = backFromArtist) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, if (artistTracksOpen) "Назад к артисту" else "Назад к результатам поиска")
+                } else if (state.activeTab == AppTab.OFFLINE) IconButton(onClick = { vm.selectTab(AppTab.MY) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад к медиатеке")
                 }
-            } else if (state.selectedArtist != null) {
-                val artistKey = "artist:${state.selectedArtist.ref.source}:${state.selectedArtist.ref.id}"
-                pages.SaveableStateProvider("$artistKey:${if (artistTracksOpen) "tracks" else "card"}") {
-                    if (artistTracksOpen) ArtistTracksScreen(state, vm)
-                    else ArtistScreen(state, vm, onOpenTracks = { artistTracksOpen = true })
+                Text(if (settingsOpen) "Настройки" else if (state.selectedAlbum != null) "Альбом" else if (state.selectedArtist != null) { if (artistTracksOpen) "Все треки" else "Артист" } else state.activeTab.title, style = MaterialTheme.typography.headlineLarge,
+                    modifier = Modifier.weight(1f).testTag("screen-title").semantics { heading() })
+                if (!settingsOpen && (state.activeTab == AppTab.UNCENSORED ||
+                        (state.activeTab == AppTab.WAVE && state.account == null))) IconButton(onClick = vm::refreshCatalog, enabled = !state.isRefreshingCatalog) {
+                    if (state.isRefreshingCatalog) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Refresh, "Обновить каталог", tint = Muted)
                 }
-            } else pages.SaveableStateProvider(state.activeTab.name) {
-                when (state.activeTab) {
-                    AppTab.WAVE -> Home(state, vm, artworkColor)
-                    AppTab.SEARCH -> Search(state, vm, catalog = false)
-                    AppTab.UNCENSORED -> Search(state, vm, catalog = true)
-                    AppTab.MY -> Collection(state, vm)
-                    AppTab.OFFLINE -> OfflineScreen(state, vm) { pendingDelete = it }
+                if (!settingsOpen && state.activeTab == AppTab.OFFLINE) IconButton(onClick = { storageManager = true }) {
+                    Icon(Icons.Default.Storage, "Управление хранилищем", tint = Muted)
+                }
+                if (settingsOpen) IconButton(onClick = { settingsOpen = false }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = Muted)
+                } else IconButton(onClick = { settingsOpen = true }) {
+                    Icon(Icons.Default.Settings, "Настройки", tint = Muted)
                 }
             }
-            if (state.linkLoading) LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).testTag("track-link-loading"))
+        }, bottomBar = {
+            Column {
+                // Retain content until the disappearance transition has finished.
+                var lastMiniState by remember { mutableStateOf(state) }
+                SideEffect { if (state.currentTrack != null) lastMiniState = state }
+                AnimatedVisibility(visible = state.currentTrack != null,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it },
+                    exit = fadeOut(tween(120)) + slideOutVertically(tween(200)) { it }) {
+                    MiniPlayer(if (state.currentTrack != null) state else lastMiniState, vm, artworkColor) {
+                        fullPlayer = true
+                    }
+                }
+                PrimaryNavigation(state.activeTab, state.settings.showUncensoredTab) { tab -> settingsOpen = false; vm.selectTab(tab) }
+            }
+        }) { padding ->
+            // Scaffold reserves the measured mini-player + navigation height; lists add breathing room inside it.
+            val route = when {
+                settingsOpen -> "settings"
+                state.selectedAlbum != null -> "album:${state.selectedAlbum.ref.source}:${state.selectedAlbum.ref.id}"
+                state.selectedArtist != null -> "artist:${state.selectedArtist.ref.source}:${state.selectedArtist.ref.id}:$artistTracksOpen"
+                else -> state.activeTab.name
+            }
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+                .screenEntrance(route)) {
+                if (settingsOpen) {
+                    SettingsScreen(state, vm, onClearCache = { clearCacheConfirmation = true }, onOpenAccount = {
+                        if (state.account == null) vm.openAuthDialog(true) else account = true
+                    }, onOpenCatalog = { settingsOpen = false; vm.selectTab(AppTab.UNCENSORED) })
+                } else if (state.selectedAlbum != null) {
+                    pages.SaveableStateProvider("album:${state.selectedAlbum.ref.source}:${state.selectedAlbum.ref.id}") {
+                        AlbumScreen(state, vm)
+                    }
+                } else if (state.selectedArtist != null) {
+                    val artistKey = "artist:${state.selectedArtist.ref.source}:${state.selectedArtist.ref.id}"
+                    pages.SaveableStateProvider("$artistKey:${if (artistTracksOpen) "tracks" else "card"}") {
+                        if (artistTracksOpen) ArtistTracksScreen(state, vm)
+                        else ArtistScreen(state, vm, onOpenTracks = { artistTracksOpen = true })
+                    }
+                } else pages.SaveableStateProvider(state.activeTab.name) {
+                    when (state.activeTab) {
+                        AppTab.WAVE -> Home(state, vm, artworkColor)
+                        AppTab.SEARCH -> Search(state, vm, catalog = false)
+                        AppTab.UNCENSORED -> Search(state, vm, catalog = true)
+                        AppTab.MY -> Collection(state, vm)
+                        AppTab.OFFLINE -> OfflineScreen(state, vm) { pendingDelete = it }
+                    }
+                }
+                if (state.linkLoading) LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).testTag("track-link-loading"))
+            }
         }
+        LightStatusBarScrim()
+    }
+}
+
+@Composable
+private fun LightStatusBarScrim() {
+    if (BgDark.luminance() >= 0.5f) {
+        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
+            .background(Color.Black.copy(alpha = 0.65f)))
     }
 }
 
@@ -460,11 +494,9 @@ private fun formatMegabytes(bytes: Long): String =
 @Composable
 private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Color>) {
     val tracks = if (state.account != null) state.waveTracks else state.catalogTracks
-    val atmosphereHeight = with(LocalDensity.current) { 360.dp.toPx() }
     val loading = if (state.account != null) state.isLoadingWave else state.isRefreshingCatalog
     val moodColor = artworkColor.value
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
-        listOf(moodColor.copy(alpha = 0.19f), Color.Transparent), endY = atmosphereHeight))) {
+    Column(Modifier.fillMaxSize()) {
     TrackList(if (state.account != null && !state.settings.showMyWaveList) emptyList() else tracks, state, vm,
         loading = loading && (state.account == null || state.settings.showMyWaveList), empty = when {
                 state.account != null && !state.settings.showMyWaveList -> "Список «Моя волна» скрыт. Включите его в настройках"
@@ -1798,168 +1830,171 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
             if (url != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Открыть источник") } },
         dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player").drawBehind {
+    Box(Modifier.fillMaxSize().testTag("full-player").drawBehind {
         val tint = contrastSafeArtworkColor(artworkColor.value, darkSurface)
         drawRect(Brush.verticalGradient(listOf(
             lerp(backgroundColor, tint, 0.62f), lerp(backgroundColor, tint, 0.28f), backgroundColor)))
-    }.statusBarsPadding().navigationBarsPadding()) {
-        val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Закрыть плеер", tint = Ink) }
-                TextButton(onClick = {
-                    when {
-                        state.isWaveQueue -> vm.selectTab(AppTab.WAVE)
-                        state.playbackSource == "Без купюр" -> vm.selectTab(AppTab.UNCENSORED)
-                        else -> vm.selectTab(AppTab.MY)
+    }) {
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Закрыть плеер", tint = Ink) }
+                    TextButton(onClick = {
+                        when {
+                            state.isWaveQueue -> vm.selectTab(AppTab.WAVE)
+                            state.playbackSource == "Без купюр" -> vm.selectTab(AppTab.UNCENSORED)
+                            else -> vm.selectTab(AppTab.MY)
+                        }
+                        onClose()
+                    }, modifier = Modifier.weight(1f)) {
+                        Text(if (state.isWaveQueue) "Моя волна" else state.playbackSource,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink)
                     }
-                    onClose()
-                }, modifier = Modifier.weight(1f)) {
-                    Text(if (state.isWaveQueue) "Моя волна" else state.playbackSource,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink)
+                    IconButton(onClick = { showQueue = !showQueue }) { Icon(Icons.Default.QueueMusic, "Очередь воспроизведения", tint = if (showQueue) Ink else Muted) }
                 }
-                IconButton(onClick = { showQueue = !showQueue }) { Icon(Icons.Default.QueueMusic, "Очередь воспроизведения", tint = if (showQueue) Ink else Muted) }
-            }
-            Spacer(Modifier.height(12.dp))
-            Box(Modifier.widthIn(max = coverSize).fillMaxWidth().aspectRatio(1f)
-                .playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose)
-                .graphicsLayer { scaleX = coverScale.value; scaleY = coverScale.value }
-                .shadow(24.dp, RoundedCornerShape(20.dp))) {
-                AnimatedContent(targetState = track.coverUrl, transitionSpec = {
-                    (fadeIn(tween(280)) + scaleIn(tween(280), initialScale = 0.97f)) togetherWith
-                        fadeOut(tween(180))
-                }, label = "player-cover") { url ->
-                    CoverArt(url, Modifier.fillMaxSize(), radius = 20)
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f).padding(top = 4.dp)) {
-                    Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp)
-                        .testTag("player-artists")
-                        .clickable(enabled = artists.isNotEmpty()) {
-                            if (artists.size == 1) openArtist(artists.first())
-                            else showArtistPicker = true
-                        }, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    track.albumRefs.firstOrNull()?.let { album ->
-                        Text(album.title.ifBlank { "Перейти к альбому" },
-                            Modifier.fillMaxWidth().padding(top = 4.dp).testTag("player-album")
-                                .clickable { openAlbum(album) },
-                            color = Muted, style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.widthIn(max = coverSize).fillMaxWidth().aspectRatio(1f)
+                    .playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose)
+                    .graphicsLayer { scaleX = coverScale.value; scaleY = coverScale.value }
+                    .shadow(24.dp, RoundedCornerShape(20.dp))) {
+                    AnimatedContent(targetState = track.coverUrl, transitionSpec = {
+                        (fadeIn(tween(280)) + scaleIn(tween(280), initialScale = 0.97f)) togetherWith
+                            fadeOut(tween(180))
+                    }, label = "player-cover") { url ->
+                        CoverArt(url, Modifier.fillMaxSize(), radius = 20)
                     }
                 }
-                Box {
-                    IconButton(onClick = { showActions = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
-                    if (showActions) TrackActionSheet(track, state, vm, onDismiss = { showActions = false },
-                        onDownload = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
-                        onSource = { showSource = true }, onArtist = openArtist,
-                        onAlbum = openAlbum, onLyrics = {
-                            showLyrics = true
-                        })
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            val shareTrack: () -> Unit = {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.originalYandexTrackId ?: track.id}")
-                }
-                runCatching { context.startActivity(Intent.createChooser(send, "Поделиться треком")) }
-                Unit
-            }
-            Spacer(Modifier.height(12.dp))
-            PlaybackScrubber(value = if (scrubbing) position else progress.positionMs.toFloat().coerceIn(0f, progress.durationMs.coerceAtLeast(1).toFloat()),
-                onValueChange = { scrubbing = true; position = it },
-                onValueChangeFinished = { if (scrubbing) vm.seekTo(position.toLong()); scrubbing = false },
-                enabled = progress.durationMs > 0 && !state.isLoadingTrack, valueRange = 0f..progress.durationMs.coerceAtLeast(1).toFloat(),
-                isPlaying = state.isPlaying, trackId = track.id)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime(if (scrubbing) position.toLong() else progress.positionMs), color = Muted,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
-                if (progress.durationMs > 0) Text(formatTime(progress.durationMs), color = Muted,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                if (state.isWaveQueue) IconButton(onClick = vm::dislikeWaveTrack) {
-                    Icon(Icons.Default.ThumbDown, "Дизлайк", tint = Muted)
-                } else Spacer(Modifier.size(48.dp))
-                val canPrevious = state.hasPreviousTrack || progress.positionMs > 0
-                IconButton(onClick = vm::playPrevious, enabled = canPrevious, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.SkipPrevious, "Предыдущий трек", Modifier.size(32.dp),
-                        tint = Ink.copy(alpha = if (canPrevious) 1f else 0.35f))
-                }
-                FilledIconButton(onClick = vm::togglePlayPause, interactionSource = playInteraction,
-                    modifier = Modifier.size(64.dp).graphicsLayer {
-                        scaleX = playScale.value; scaleY = playScale.value
-                    },
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = MaterialTheme.colorScheme.onPrimary)) {
-                    if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                    else PlayerPlayPauseIcon(state.isPlaying, "Пауза/Пуск", Modifier.size(36.dp))
-                }
-                val canNext = state.hasNextTrack
-                IconButton(onClick = vm::playNext, enabled = canNext, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.SkipNext, "Следующий трек", Modifier.size(32.dp),
-                        tint = Ink.copy(alpha = if (canNext) 1f else 0.35f))
-                }
-                IconButton(onClick = { vm.toggleLike(track) }, enabled = state.account != null) {
-                    PlayerLikeIcon(track.isLiked, "Мне нравится")
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically) {
-                val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
-                IconButton(onClick = vm::cycleRepeat, modifier = Modifier.size(48.dp).semantics {
-                    stateDescription = when (state.repeatMode) {
-                        Player.REPEAT_MODE_ONE -> "Повтор одного трека"
-                        Player.REPEAT_MODE_ALL -> "Повтор очереди"
-                        else -> "Повтор выключен"
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f).padding(top = 4.dp)) {
+                        Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp)
+                            .testTag("player-artists")
+                            .clickable(enabled = artists.isNotEmpty()) {
+                                if (artists.size == 1) openArtist(artists.first())
+                                else showArtistPicker = true
+                            }, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        track.albumRefs.firstOrNull()?.let { album ->
+                            Text(album.title.ifBlank { "Перейти к альбому" },
+                                Modifier.fillMaxWidth().padding(top = 4.dp).testTag("player-album")
+                                    .clickable { openAlbum(album) },
+                                color = Muted, style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                }) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            "Повтор", tint = if (repeatActive) Accent else Muted)
-                        Box(Modifier.padding(top = 3.dp).size(4.dp).background(
-                            if (repeatActive) Accent else Color.Transparent, CircleShape))
+                    Box {
+                        IconButton(onClick = { showActions = true }) { Icon(Icons.Default.MoreVert, "Действия с треком", tint = Muted) }
+                        if (showActions) TrackActionSheet(track, state, vm, onDismiss = { showActions = false },
+                            onDownload = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
+                            onSource = { showSource = true }, onArtist = openArtist,
+                            onAlbum = openAlbum, onLyrics = {
+                                showLyrics = true
+                            })
                     }
                 }
-                IconButton(onClick = vm::toggleShuffle, modifier = Modifier.size(48.dp).semantics {
-                    selected = state.shuffleEnabled
-                    stateDescription = if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено"
-                }) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Shuffle, "Перемешать", tint = if (state.shuffleEnabled) Accent else Muted)
-                        Box(Modifier.padding(top = 3.dp).size(4.dp).background(
-                            if (state.shuffleEnabled) Accent else Color.Transparent, CircleShape))
+                Spacer(Modifier.height(4.dp))
+                val shareTrack: () -> Unit = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.originalYandexTrackId ?: track.id}")
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(send, "Поделиться треком")) }
+                    Unit
+                }
+                Spacer(Modifier.height(12.dp))
+                PlaybackScrubber(value = if (scrubbing) position else progress.positionMs.toFloat().coerceIn(0f, progress.durationMs.coerceAtLeast(1).toFloat()),
+                    onValueChange = { scrubbing = true; position = it },
+                    onValueChangeFinished = { if (scrubbing) vm.seekTo(position.toLong()); scrubbing = false },
+                    enabled = progress.durationMs > 0 && !state.isLoadingTrack, valueRange = 0f..progress.durationMs.coerceAtLeast(1).toFloat(),
+                    isPlaying = state.isPlaying, trackId = track.id)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatTime(if (scrubbing) position.toLong() else progress.positionMs), color = Muted,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                    if (progress.durationMs > 0) Text(formatTime(progress.durationMs), color = Muted,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    if (state.isWaveQueue) IconButton(onClick = vm::dislikeWaveTrack) {
+                        Icon(Icons.Default.ThumbDown, "Дизлайк", tint = Muted)
+                    } else Spacer(Modifier.size(48.dp))
+                    val canPrevious = state.hasPreviousTrack || progress.positionMs > 0
+                    IconButton(onClick = vm::playPrevious, enabled = canPrevious, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.SkipPrevious, "Предыдущий трек", Modifier.size(32.dp),
+                            tint = Ink.copy(alpha = if (canPrevious) 1f else 0.35f))
+                    }
+                    FilledIconButton(onClick = vm::togglePlayPause, interactionSource = playInteraction,
+                        modifier = Modifier.size(64.dp).graphicsLayer {
+                            scaleX = playScale.value; scaleY = playScale.value
+                        },
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = MaterialTheme.colorScheme.onPrimary)) {
+                        if (state.isLoadingTrack) CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                        else PlayerPlayPauseIcon(state.isPlaying, "Пауза/Пуск", Modifier.size(36.dp))
+                    }
+                    val canNext = state.hasNextTrack
+                    IconButton(onClick = vm::playNext, enabled = canNext, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.SkipNext, "Следующий трек", Modifier.size(32.dp),
+                            tint = Ink.copy(alpha = if (canNext) 1f else 0.35f))
+                    }
+                    IconButton(onClick = { vm.toggleLike(track) }, enabled = state.account != null) {
+                        PlayerLikeIcon(track.isLiked, "Мне нравится")
                     }
                 }
-                IconButton(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
-                    enabled = !downloading, modifier = Modifier.size(48.dp).semantics {
-                        stateDescription = if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Не скачано"
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    val repeatActive = state.repeatMode != Player.REPEAT_MODE_OFF
+                    IconButton(onClick = vm::cycleRepeat, modifier = Modifier.size(48.dp).semantics {
+                        stateDescription = when (state.repeatMode) {
+                            Player.REPEAT_MODE_ONE -> "Повтор одного трека"
+                            Player.REPEAT_MODE_ALL -> "Повтор очереди"
+                            else -> "Повтор выключен"
+                        }
                     }) {
-                    if (downloading) CircularProgressIndicator(Modifier.size(24.dp).semantics {
-                        contentDescription = "Скачивание трека"
-                    }, color = Accent, strokeWidth = 2.dp)
-                    else Icon(if (downloaded) Icons.Default.DownloadDone else Icons.Default.Download,
-                        if (downloaded) "Удалить офлайн" else "Скачать", tint = if (downloaded) Accent else Muted)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                "Повтор", tint = if (repeatActive) Accent else Muted)
+                            Box(Modifier.padding(top = 3.dp).size(4.dp).background(
+                                if (repeatActive) Accent else Color.Transparent, CircleShape))
+                        }
+                    }
+                    IconButton(onClick = vm::toggleShuffle, modifier = Modifier.size(48.dp).semantics {
+                        selected = state.shuffleEnabled
+                        stateDescription = if (state.shuffleEnabled) "Перемешивание включено" else "Перемешивание выключено"
+                    }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.Shuffle, "Перемешать", tint = if (state.shuffleEnabled) Accent else Muted)
+                            Box(Modifier.padding(top = 3.dp).size(4.dp).background(
+                                if (state.shuffleEnabled) Accent else Color.Transparent, CircleShape))
+                        }
+                    }
+                    IconButton(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
+                        enabled = !downloading, modifier = Modifier.size(48.dp).semantics {
+                            stateDescription = if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Не скачано"
+                        }) {
+                        if (downloading) CircularProgressIndicator(Modifier.size(24.dp).semantics {
+                            contentDescription = "Скачивание трека"
+                        }, color = Accent, strokeWidth = 2.dp)
+                        else Icon(if (downloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                            if (downloaded) "Удалить офлайн" else "Скачать", tint = if (downloaded) Accent else Muted)
+                    }
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showLyrics = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = Muted)
+                    }
+                    IconButton(onClick = shareTrack, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Share, contentDescription = "Поделиться", tint = Muted)
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showLyrics = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = Muted)
-                }
-                IconButton(onClick = shareTrack, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Share, contentDescription = "Поделиться", tint = Muted)
-                }
-            }
-            Spacer(Modifier.height(24.dp))
         }
+        LightStatusBarScrim()
     }
     if (showQueue) {
         ModalBottomSheet(onDismissRequest = { showQueue = false }, containerColor = BgDark) {

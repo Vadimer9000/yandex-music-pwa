@@ -67,10 +67,13 @@ internal fun rememberArtworkColor(url: String?): Color = rememberArtworkColorSta
 @Composable
 internal fun rememberArtworkColorState(url: String?): State<Color> {
     val context = LocalContext.current
-    // A new URL starts with a neutral scrim, including failures and missing artwork.
-    var target by remember(url) { mutableStateOf(NeutralArtwork) }
+    // Keep the previous tint while loading so a new cover does not flash neutral.
+    var target by remember { mutableStateOf(NeutralArtwork) }
     LaunchedEffect(url) {
-        if (url.isNullOrBlank()) return@LaunchedEffect
+        if (url.isNullOrBlank()) {
+            target = NeutralArtwork
+            return@LaunchedEffect
+        }
         artworkColors.get(url)?.let { target = Color(it); return@LaunchedEffect }
         try {
             val result = SingletonImageLoader.get(context).execute(
@@ -79,6 +82,8 @@ internal fun rememberArtworkColorState(url: String?): State<Color> {
                 val color = withContext(Dispatchers.Default) { dominantArtworkColor(result.image.toBitmap()) }
                 artworkColors.put(url, color)
                 target = Color(color)
+            } else {
+                target = NeutralArtwork
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
