@@ -1800,8 +1800,6 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
     val artists by trackArtists(track, state, vm)
-    var scrubbing by remember(track.id) { mutableStateOf(false) }
-    var position by remember(track.id) { mutableFloatStateOf(0f) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     var showActions by remember(track.id) { mutableStateOf(false) }
@@ -1929,13 +1927,26 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                     Unit
                 }
                 Spacer(Modifier.height(12.dp))
-                PlaybackScrubber(value = if (scrubbing) position else progress.positionMs.toFloat().coerceIn(0f, progress.durationMs.coerceAtLeast(1).toFloat()),
-                    onValueChange = { scrubbing = true; position = it },
-                    onValueChangeFinished = { if (scrubbing) vm.seekTo(position.toLong()); scrubbing = false },
-                    enabled = progress.durationMs > 0 && !state.isLoadingTrack, valueRange = 0f..progress.durationMs.coerceAtLeast(1).toFloat(),
-                    isPlaying = state.isPlaying, trackId = track.id)
+                key(track.id) {
+                    PlaybackProgress(
+                        progress = if (progress.durationMs > 0)
+                            (progress.positionMs.toDouble() / progress.durationMs).toFloat() else 0f,
+                        durationMs = if (state.isLoadingTrack) 0L else progress.durationMs,
+                        playbackState = when {
+                            state.isLoadingTrack -> PlaybackState.Buffering
+                            state.isPlaying -> PlaybackState.Playing
+                            else -> PlaybackState.Paused
+                        },
+                        onSeek = { fraction ->
+                            if (progress.durationMs > 0 && !state.isLoadingTrack) {
+                                vm.seekTo((fraction.toDouble() * progress.durationMs).toLong()
+                                    .coerceIn(0L, progress.durationMs))
+                            }
+                        },
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(if (scrubbing) position.toLong() else progress.positionMs), color = Muted,
+                    Text(formatTime(progress.positionMs), color = Muted,
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
                     if (progress.durationMs > 0) Text(formatTime(progress.durationMs), color = Muted,
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
