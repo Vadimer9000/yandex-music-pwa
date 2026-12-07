@@ -33,6 +33,8 @@ import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.SettingsStore
 import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.WaveSettings
+import java.util.Collections
 import ru.bezkupyur.app.data.YandexMusicApi
 import ru.bezkupyur.app.player.toMediaItem
 import ru.bezkupyur.app.ui.PlayerViewModel
@@ -51,6 +53,8 @@ class WaveRefreshTest {
     private lateinit var auth: AuthStore
     @Volatile private var response = MockResponse()
     private val requests = AtomicInteger()
+    private val settingsRequests = Collections.synchronizedList(mutableListOf<String>())
+    @Volatile private var settingsResponse = MockResponse().setBody("""{"result":true}""")
     @Volatile private var anchor: String? = null
 
     @Before fun setUp() {
@@ -61,6 +65,11 @@ class WaveRefreshTest {
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.requestUrl!!.encodedPath.endsWith("/settings2")) {
+                    val reply = settingsResponse
+                    settingsRequests.add(request.body.readUtf8())
+                    return reply
+                }
                 if (request.requestUrl!!.encodedPath.endsWith("/tracks") && request.method == "GET") {
                     anchor = request.requestUrl!!.queryParameter("queue")
                     requests.incrementAndGet()
@@ -233,6 +242,137 @@ class WaveRefreshTest {
         assertQueue("1", "2", "3", "4", "5")
         assertNotNull(vm.state.value.waveError)
         assertTrue(vm.state.value.showAuthDialog)
+    }
+
+    @Test fun moodChangeUpdatesFutureQueueWithoutInterruptingPlaybackOrPause() {
+        listOf(true, false).forEachIndexed { index, playing ->
+            response = batch(6 + index * 2, 7 + index * 2)
+            player.playWhenReady = playing
+            val settings = WaveSettings("discover", if (playing) "active" else "calm", "russian")
+            vm.updateWaveSettings(settings)
+            pump()
+            awaitRefresh()
+            assertQueue("1", "2", (6 + index * 2).toString(), (7 + index * 2).toString())
+            assertEquals(12_000L, player.currentPosition)
+            assertEquals(playing, player.playWhenReady)
+            assertEquals(settings, vm.state.value.waveStation.settings)
+            assertTrue(settingsRequests.last().contains("\"moodEnergy\":\"${settings.moodEnergy}\""))
+            assertTrue(settingsRequests.last().contains("\"diversity\":\"discover\""))
+            assertTrue(settingsRequests.last().contains("\"language\":\"russian\""))
+            assertNull(vm.state.value.pendingWaveSettings)
+        }
+    }
+
+    @Test fun failedSettingsPostKeepsSelectionAndQueueAndAllowsRetry() {
+        settingsResponse = MockResponse().setResponseCode(500)
+        val settings = WaveSettings(moodEnergy = "calm")
+        vm.updateWaveSettings(settings)
+        pump()
+        awaitRefresh()
+        assertEquals(WaveSettings(), vm.state.value.waveStation.settings)
+        assertNull(vm.state.value.pendingWaveSettings)
+        assertNotNull(vm.state.value.waveError)
+        assertQueue("1", "2", "3", "4", "5")
+        assertEquals(0, requests.get())
+        settingsResponse = MockResponse().setBody("""{"result":true}""")
+        response = batch(6, 7)
+        vm.updateWaveSettings(settings)
+        pump()
+        awaitRefresh()
+        assertEquals(settings, vm.state.value.waveStation.settings)
+        assertQueue("1", "2", "6", "7")
+    }
+
+    @Test fun successfulSettingsPostWithFailedBatchKeepsAppliedMoodAndOldQueue() {
+        response = MockResponse().setResponseCode(500)
+        val settings = WaveSettings(moodEnergy = "active")
+        vm.updateWaveSettings(settings)
+        pump()
+        awaitRefresh()
+        assertEquals(settings, vm.state.value.waveStation.settings)
+        assertNotNull(vm.state.value.waveError)
+        assertQueue("1", "2", "3", "4", "5")
+        response = batch(6, 7)
+        refresh()
+        awaitRefresh()
+        assertEquals(settings, vm.state.value.waveStation.settings)
+        assertNull(vm.state.value.waveError)
+        assertQueue("1", "2", "6", "7")
+    }
+
+    @Test fun rapidMoodChangesFinishPostsInOrderAndOnlyApplyLatestBatch() {
+        settingsResponse = MockResponse().setBody("""{"result":true}""").setBodyDelay(150, TimeUnit.MILLISECONDS)
+        response = batch(6, 7)
+        vm.updateWaveSettings(WaveSettings(moodEnergy = "active"))
+        pump()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (settingsRequests.isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            pump()
+        }
+        assertEquals(1, settingsRequests.size)
+        // Returning to the original mood must still overwrite the in-flight POST.
+        vm.updateWaveSettings(WaveSettings())
+        vm.updateWaveSettings(WaveSettings()) // Duplicate pending choice is ignored.
+        pump()
+        assertEquals(WaveSettings(), vm.state.value.pendingWaveSettings)
+        awaitRefresh()
+        assertEquals(2, settingsRequests.size)
+        assertTrue(settingsRequests.last().contains("\"moodEnergy\":\"all\""))
+        assertEquals(1, requests.get())
+        assertEquals(WaveSettings(), vm.state.value.waveStation.settings)
+        assertNull(vm.state.value.pendingWaveSettings)
+        assertQueue("1", "2", "6", "7")
+    }
+
+    @Test fun failedLatestChoiceShowsPreviouslyAcknowledgedMood() {
+        settingsResponse = MockResponse().setBody("""{"result":true}""").setBodyDelay(150, TimeUnit.MILLISECONDS)
+        val active = WaveSettings(moodEnergy = "active")
+        vm.updateWaveSettings(active)
+        pump()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (settingsRequests.isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            pump()
+        }
+        assertEquals(1, settingsRequests.size)
+        settingsResponse = MockResponse().setResponseCode(500)
+        vm.updateWaveSettings(WaveSettings(moodEnergy = "calm"))
+        pump()
+        awaitRefresh()
+        assertEquals(active, vm.state.value.waveStation.settings)
+        assertNull(vm.state.value.pendingWaveSettings)
+        assertNotNull(vm.state.value.waveError)
+        assertQueue("1", "2", "3", "4", "5")
+        assertEquals(0, requests.get())
+    }
+
+    @Test fun moodChangeWhileAnotherQueuePlaysDoesNotReplaceIt() {
+        player.setMediaItems(listOf(track("10").toMediaItem(false)), 0, 34_000)
+        pump()
+        response = batch(6, 7)
+        vm.updateWaveSettings(WaveSettings(moodEnergy = "calm"))
+        pump()
+        awaitRefresh()
+        assertEquals(listOf("6", "7"), vm.state.value.waveTracks.map { it.id })
+        assertEquals("10", player.currentMediaItem?.mediaId)
+        assertEquals(34_000L, player.currentPosition)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test fun offlineAndMissingTokenDoNotChangeMoodOrSendRequests() {
+        auth.clear()
+        vm.updateWaveSettings(WaveSettings(moodEnergy = "active"))
+        pump()
+        assertEquals(WaveSettings(), vm.state.value.waveStation.settings)
+        auth.token = "test-token"
+        vm.updateSettings(vm.state.value.settings.copy(offlineMode = true))
+        vm.updateWaveSettings(WaveSettings(moodEnergy = "calm"))
+        pump()
+        assertEquals(WaveSettings(), vm.state.value.waveStation.settings)
+        assertNull(vm.state.value.pendingWaveSettings)
+        assertTrue(settingsRequests.isEmpty())
+        assertEquals(0, requests.get())
     }
 
     @Test fun cancellingForOfflineModeClearsLoadingAndIgnoresLateResponse() {

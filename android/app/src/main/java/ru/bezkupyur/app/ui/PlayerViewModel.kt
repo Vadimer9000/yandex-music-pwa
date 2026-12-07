@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -145,6 +146,7 @@ data class MainUiState(
     val statusMessage: String? = null,
     val downloadingIds: Set<String> = emptySet(),
     val settings: AppSettings = AppSettings(),
+    val pendingWaveSettings: WaveSettings? = null,
     val isLoadingWave: Boolean = false,
     val waveError: String? = null,
     val isLoadingLibrary: Boolean = false,
@@ -196,6 +198,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var playlistJob: Job? = null
     private var waveJob: Job? = null
     private var waveRequestId = 0L
+    private val waveSettingsMutex = Mutex()
     private var authJob: Job? = null
     private var catalogJob: Job? = null
     private val downloadJobs = mutableSetOf<Job>()
@@ -461,7 +464,7 @@ class PlayerViewModel @JvmOverloads constructor(
             // Cancellation can wait for a blocking network call on Dispatchers.IO to finish.
             // Offline mode must clear the wave spinner immediately, before that job's finally runs.
             _state.update { it.copy(downloadingIds = emptySet(), searchLoadingSections = emptySet(),
-                isLoadingList = false, isLoadingWave = false, linkLoading = false) }
+                isLoadingList = false, isLoadingWave = false, pendingWaveSettings = null, linkLoading = false) }
             val current = _state.value
             val resumeId = current.currentTrack?.id
             val resumePositionMs = _progress.value.positionMs
@@ -562,6 +565,7 @@ class PlayerViewModel @JvmOverloads constructor(
         _state.update {
             it.copy(
                 account = null,
+                pendingWaveSettings = null,
                 searchResults = emptyList(),
                 searchArtists = emptyList(),
                 searchAlbums = emptyList(),
@@ -675,6 +679,10 @@ class PlayerViewModel @JvmOverloads constructor(
         return true
     }
     fun updateWaveSettings(settings: WaveSettings) {
+        val state = _state.value
+        if (state.settings.offlineMode || authStore.token == null) return
+        if (settings == state.pendingWaveSettings ||
+            (state.pendingWaveSettings == null && settings == state.waveStation.settings && state.waveError == null)) return
         waveJob?.cancel()
         loadWave(settings = settings)
     }
@@ -692,11 +700,26 @@ class PlayerViewModel @JvmOverloads constructor(
         if (waveJob?.isActive == true) return
         val station = _state.value.waveStation
         val requestId = ++waveRequestId
+        _state.update { it.copy(isLoadingWave = true, pendingWaveSettings = settings, waveError = null) }
         waveJob = viewModelScope.launch {
-            _state.update { it.copy(isLoadingWave = true, waveError = null) }
             try {
                 cancellableResult {
-                    if (settings != null) api.setWaveSettings(token, station.id, settings)
+                    if (settings != null) {
+                        waveSettingsMutex.withLock {
+                            currentCoroutineContext().ensureActive()
+                            // Finish each POST before sending a newer choice: cancelling an HTTP
+                            // request cannot undo a setting already being written by the server.
+                            withContext(NonCancellable) {
+                                api.setWaveSettings(token, station.id, settings)
+                                // Remember acknowledged writes even when a newer choice is pending.
+                                // If that next POST fails, the UI must show what the server accepted.
+                                if (authStore.token == token && _state.value.waveStation.id == station.id) {
+                                    _state.update { it.copy(waveStation = it.waveStation.copy(settings = settings)) }
+                                }
+                            }
+                            currentCoroutineContext().ensureActive()
+                        }
+                    }
                     val old = _state.value.waveTracks
                     val anchor = if (start) null else if (append) old.lastOrNull() else
                         _state.value.currentTrack.takeIf { _state.value.isWaveQueue } ?: old.lastOrNull()
@@ -731,15 +754,16 @@ class PlayerViewModel @JvmOverloads constructor(
                         }
                     }
                     _state.update { it.copy(waveStation = station.copy(batchId = batch.batchId,
-                        settings = settings ?: station.settings), waveTracks = merged) }
+                        settings = settings ?: it.waveStation.settings), waveTracks = merged) }
                     if (start) playQueue(_state.value.waveTracks, 0)
                 }.onFailure { error ->
+                    currentCoroutineContext().ensureActive()
                     _state.update { it.copy(waveError = error.message ?: "Не удалось загрузить волну") }
                     if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
                 }
             } finally {
                 // An older cancelled request must not hide a newer request's progress.
-                if (requestId == waveRequestId) _state.update { it.copy(isLoadingWave = false) }
+                if (requestId == waveRequestId) _state.update { it.copy(isLoadingWave = false, pendingWaveSettings = null) }
             }
         }
     }

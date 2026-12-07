@@ -107,6 +107,7 @@ import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.navigationArtists
 import ru.bezkupyur.app.data.SearchSection
 import ru.bezkupyur.app.data.AppSettings
+import ru.bezkupyur.app.data.WaveSettings
 import ru.bezkupyur.app.data.AudioQuality
 import ru.bezkupyur.app.data.ThemeMode
 import ru.bezkupyur.app.data.formatCacheLimitMb
@@ -519,6 +520,11 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
                     if (state.account != null) {
                         Text(state.waveStation.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (state.waveStation.id != "user:onyourwave") TextButton(onClick = { vm.startWave() }) { Text("Вернуться к Моей волне") }
+                        WaveMoodChips(
+                            settings = state.pendingWaveSettings ?: state.waveStation.settings,
+                            enabled = !state.settings.offlineMode,
+                            onSettingsChange = vm::updateWaveSettings
+                        )
                         WaveSettingsControls(state, vm)
                     }
                     Spacer(Modifier.height(12.dp))
@@ -2141,8 +2147,28 @@ private fun SortChipLabel(label: String) {
 }
 
 @Composable
+internal fun WaveMoodChips(
+    settings: WaveSettings,
+    enabled: Boolean,
+    onSettingsChange: (WaveSettings) -> Unit
+) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("all" to "Любой", "active" to "Бодрое", "calm" to "Спокойное").forEach { (value, label) ->
+            FilterChip(
+                selected = settings.moodEnergy == value,
+                onClick = { onSettingsChange(settings.copy(moodEnergy = value)) },
+                enabled = enabled,
+                label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.testTag("wave-mood-$value")
+            )
+        }
+    }
+}
+
+@Composable
 private fun WaveSettingsControls(state: MainUiState, vm: PlayerViewModel) {
-    val s = state.waveStation.settings
+    val s = state.pendingWaveSettings ?: state.waveStation.settings
     val groups = listOf("Характер" to listOf("default", "favorite", "discover", "popular"), "Настроение" to listOf("all", "active", "fun", "calm", "sad"), "Язык" to listOf("any", "russian", "not-russian", "without-words"))
     val labels = listOf(listOf("Любой", "Любимое", "Открытия", "Популярное"), listOf("Любое", "Бодрое", "Весёлое", "Спокойное", "Грустное"), listOf("Любой", "Русский", "Иностранный", "Без слов"))
     Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -2150,7 +2176,7 @@ private fun WaveSettingsControls(state: MainUiState, vm: PlayerViewModel) {
             var expanded by remember { mutableStateOf(false) }
             Box {
                 val selected = when (index) { 0 -> s.diversity; 1 -> s.moodEnergy; else -> s.language }
-                TextButton(onClick = { expanded = true }) { Text("$title: ${labels[index][values.indexOf(selected)]}") }
+                TextButton(enabled = !state.settings.offlineMode, onClick = { expanded = true }) { Text("$title: ${labels[index][values.indexOf(selected)]}") }
                 DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                     values.forEachIndexed { n, value ->
                         DropdownMenuItem(text = { Text(labels[index][n]) }, onClick = {
@@ -2161,7 +2187,7 @@ private fun WaveSettingsControls(state: MainUiState, vm: PlayerViewModel) {
                 }
             }
         }
-        TextButton(onClick = { vm.updateWaveSettings(ru.bezkupyur.app.data.WaveSettings()) }) { Text("Сбросить") }
+        TextButton(enabled = !state.settings.offlineMode, onClick = { vm.updateWaveSettings(WaveSettings()) }) { Text("Сбросить") }
     }
 }
 
