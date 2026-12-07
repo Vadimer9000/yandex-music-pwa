@@ -59,7 +59,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
@@ -1891,28 +1890,14 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                         if (downloaded) "Удалить офлайн" else "Скачать", tint = if (downloaded) Accent else Muted)
                 }
             }
-            val chipScroll = rememberScrollState()
-            val chipFadeColor = BgDark
-            Row(Modifier.fillMaxWidth().drawWithContent {
-                drawContent()
-                val edge = 18.dp.toPx().coerceAtMost(size.width / 4f)
-                if (chipScroll.value > 0) drawRect(
-                    brush = Brush.horizontalGradient(listOf(chipFadeColor, Color.Transparent), startX = 0f, endX = edge),
-                    topLeft = androidx.compose.ui.geometry.Offset.Zero,
-                    size = androidx.compose.ui.geometry.Size(edge, size.height))
-                if (chipScroll.value < chipScroll.maxValue) drawRect(
-                    brush = Brush.horizontalGradient(listOf(Color.Transparent, chipFadeColor),
-                        startX = size.width - edge, endX = size.width),
-                    topLeft = androidx.compose.ui.geometry.Offset(size.width - edge, 0f),
-                    size = androidx.compose.ui.geometry.Size(edge, size.height))
-            }.horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(onClick = { vm.loadLyrics(track); showLyrics = true }, label = { Text("Текст") }, shape = RoundedCornerShape(50),
-                    colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted),
-                    border = BorderStroke(1.dp, Hairline))
-                AssistChip(onClick = shareTrack, label = { Text("Поделиться") },
-                    leadingIcon = { Icon(Icons.Default.Share, null, Modifier.size(16.dp)) }, shape = RoundedCornerShape(50),
-                    colors = AssistChipDefaults.assistChipColors(containerColor = Color.White.copy(alpha = 0.035f), labelColor = Muted,
-                        leadingIconContentColor = Muted), border = BorderStroke(1.dp, Hairline))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.loadLyrics(track); showLyrics = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = Muted)
+                }
+                IconButton(onClick = shareTrack, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Share, contentDescription = "Поделиться", tint = Muted)
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
