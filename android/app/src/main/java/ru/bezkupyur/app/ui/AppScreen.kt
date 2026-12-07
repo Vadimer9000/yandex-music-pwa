@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -138,6 +139,14 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         else if (fullPlayerMounted) {
             delay(320)
             fullPlayerMounted = false
+        }
+    }
+    LaunchedEffect(state.linkNavigationId) {
+        if (state.linkNavigationId > 0) {
+            closePlayerForNavigation()
+            account = false
+            storageManager = false
+            artistTracksOpen = false
         }
     }
     BackHandler(!settingsOpen && (state.activeTab == AppTab.UNCENSORED || state.activeTab == AppTab.OFFLINE || (state.activeTab == AppTab.MY && state.selectedPlaylist != null))) {
@@ -280,6 +289,8 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                     AppTab.OFFLINE -> OfflineScreen(state, vm) { pendingDelete = it }
                 }
             }
+            if (state.linkLoading) LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).testTag("track-link-loading"))
         }
     }
 }
@@ -1088,7 +1099,7 @@ private fun SearchAlbumRow(album: SearchAlbum, onClick: () -> Unit) {
 private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
     val album = state.selectedAlbum ?: return
     val context = LocalContext.current
-    var query by rememberSaveable(album.ref.id) { mutableStateOf("") }
+    var query by rememberSaveable(album.ref.id, state.linkNavigationId) { mutableStateOf("") }
     val matchingIndices = remember(state.albumTracks, query) {
         val search = query.trim()
         state.albumTracks.indices.filter { index ->
@@ -1098,7 +1109,29 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
         }.toSet()
     }
     val albumQueue = state.currentQueue.map { it.id } == state.albumTracks.map { it.id }
-    LazyColumn(Modifier.fillMaxSize().testTag("album-screen"), contentPadding = PaddingValues(bottom = 24.dp)) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.linkNavigationId, state.linkedTrackId) {
+        val id = state.linkedTrackId ?: return@LaunchedEffect
+        query = ""
+        val index = state.albumTracks.indexOfFirst { (it.originalYandexTrackId ?: it.id) == id }
+        if (index >= 0) {
+            // Header and search precede the tracks; each visible disc adds one heading.
+            var offset = 0
+            var headings = 0
+            if (state.albumVolumes.size > 1) {
+                for (volume in state.albumVolumes) {
+                    if (volume.tracks.isNotEmpty()) headings++
+                    offset += volume.tracks.size
+                    if (index < offset) break
+                }
+            }
+            listState.scrollToItem(index + 2 + headings)
+        }
+        delay(3000)
+        vm.clearLinkedTrack(state.linkNavigationId)
+    }
+    LazyColumn(Modifier.fillMaxSize().testTag("album-screen"), state = listState,
+        contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "album-header") {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 CoverArt(album.coverUrl, Modifier.size(240.dp))
@@ -1158,10 +1191,15 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
             }
             items(indices, key = { "album-track:$it" }) { index ->
                 val track = state.albumTracks[index]
+                val linked = state.linkedTrackId == (track.originalYandexTrackId ?: track.id)
+                val highlight by animateColorAsState(
+                    if (linked) Accent.copy(alpha = 0.12f) else Color.Transparent,
+                    animationSpec = tween(350), label = "linked-track-highlight")
                 TrackRow(track, state, vm, onPlay = { vm.playAlbumTracks(index) },
                     trackNumber = index - start + 1,
                     currentOverride = if (albumQueue) state.currentIndex == index else state.currentTrack?.id == track.id,
-                    modifier = Modifier.testTag("album-track:$index"))
+                    modifier = Modifier.testTag("album-track:$index")
+                        .background(highlight, RoundedCornerShape(12.dp)))
             }
         }
         if (!state.albumLoading && state.albumError == null && state.albumTracks.isEmpty()) {

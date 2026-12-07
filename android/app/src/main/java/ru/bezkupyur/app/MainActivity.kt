@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (savedInstanceState == null) handleShareIntent(intent)
+        if (savedInstanceState == null) handleIncomingIntent(intent)
         observeShakeSetting()
 
         setContent {
@@ -121,11 +121,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.dataString?.let(vm::openTrackLink)
+        } else if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!text.isNullOrBlank()) {
                 vm.openSharedText(text)

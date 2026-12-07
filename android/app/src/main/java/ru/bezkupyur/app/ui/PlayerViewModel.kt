@@ -41,6 +41,8 @@ import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.ListeningStore
 import ru.bezkupyur.app.data.rankArtistTracks
 import ru.bezkupyur.app.data.canAutomaticallyDownload
+import ru.bezkupyur.app.data.AlbumRef
+import ru.bezkupyur.app.data.YandexTrackLink
 import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.data.SearchPage
@@ -88,6 +90,9 @@ data class MainUiState(
     val albumLikeLoading: Boolean = false,
     val albumLoading: Boolean = false,
     val albumError: String? = null,
+    val linkedTrackId: String? = null,
+    val linkNavigationId: Long = 0L,
+    val linkLoading: Boolean = false,
     val artistTracks: List<Track> = emptyList(),
     val artistAllTracks: List<Track> = emptyList(),
     val artistTracksPage: Int = -1,
@@ -195,6 +200,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val likingIds = HashSet<String>()
     private var downloadedIds: Set<String> = emptySet()
     private var sharedJob: Job? = null
+    private var pendingTrackLink: YandexTrackLink? = null
     private var wavePlaying: Track? = null
     private var wavePlayingStation: WaveStation? = null
     private var playedSeconds = 0.0
@@ -452,7 +458,7 @@ class PlayerViewModel @JvmOverloads constructor(
             // Cancellation can wait for a blocking network call on Dispatchers.IO to finish.
             // Offline mode must clear the wave spinner immediately, before that job's finally runs.
             _state.update { it.copy(downloadingIds = emptySet(), searchLoadingSections = emptySet(),
-                isLoadingList = false, isLoadingWave = false) }
+                isLoadingList = false, isLoadingWave = false, linkLoading = false) }
             val current = _state.value
             val resumeId = current.currentTrack?.id
             val resumePositionMs = _progress.value.positionMs
@@ -509,6 +515,7 @@ class PlayerViewModel @JvmOverloads constructor(
             cancellableResult {
                 val info = api.getAccountStatus(clean)
                 authStore.saveAccount(clean, info)
+                pendingTrackLink?.let(::openTrackLink)
                 _state.update {
                     it.copy(
                         account = info,
@@ -543,6 +550,8 @@ class PlayerViewModel @JvmOverloads constructor(
         searchMoreJobs.clear()
         playbackJob?.cancel()
         sharedJob?.cancel()
+        pendingTrackLink = null
+        _state.update { it.copy(linkLoading = false) }
         mediaController?.pause()
         finishWaveTrack(false)
         authStore.clear()
@@ -790,10 +799,10 @@ class PlayerViewModel @JvmOverloads constructor(
         albumJob?.cancel()
         albumLikeJob?.cancel()
         _state.update { it.copy(selectedAlbum = null, albumTracks = emptyList(), albumVolumes = emptyList(),
-            albumLikeLoading = false, albumLoading = false, albumError = null) }
+            albumLikeLoading = false, albumLoading = false, albumError = null, linkedTrackId = null) }
     }
 
-    fun openAlbum(album: SearchAlbum) {
+    fun openAlbum(album: SearchAlbum, linkedTrackId: String? = null) {
         closeAlbum()
         _state.update { it.copy(selectedAlbum = album, albumLoading = true) }
         val token = authStore.token
@@ -814,7 +823,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 api.getAlbumOverview(token, album.ref, if (liked) setOf(album.ref.id) else emptySet())
             }.onSuccess { overview ->
                 _state.update { it.copy(selectedAlbum = overview.album, albumTracks = overview.tracks.map(::decorateTrack),
-                    albumVolumes = overview.volumes, albumLoading = false) }
+                    albumVolumes = overview.volumes, albumLoading = false, linkedTrackId = linkedTrackId) }
             }.onFailure { error ->
                 _state.update { it.copy(albumLoading = false, albumError = "Не удалось загрузить альбом") }
                 if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
@@ -1132,20 +1141,66 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun openSharedText(text: String) {
-        val id = extractYandexTrackId(text) ?: run {
+        val link = YandexTrackLink.parse(text)
+            ?: text.trim().takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }?.let { YandexTrackLink(it) }
+        if (link != null) openTrackLink(link) else {
             selectTab(AppTab.SEARCH)
             search(text)
+        }
+    }
+
+    fun openTrackLink(text: String) {
+        val link = YandexTrackLink.parse(text)
+        if (link == null) {
+            _state.update { it.copy(statusMessage = "Ссылка на трек Яндекс Музыки не распознана") }
             return
         }
+        openTrackLink(link)
+    }
+
+    private fun openTrackLink(link: YandexTrackLink) {
         sharedJob?.cancel()
-        sharedJob = viewModelScope.launch {
-            val token = authStore.token
-            val trackFromApi = if (token != null && !_state.value.settings.offlineMode) {
-                cancellableResult { api.getTracksByIds(token, listOf(id), likedIds).firstOrNull() }.getOrNull()
-            } else null
-            val track = decorateTrack(trackFromApi ?: catalog.get(id) ?: Track(id = id, title = "Трек $id", artists = ""))
-            playQueue(listOf(track), 0)
+        pendingTrackLink = null
+        _state.update { it.copy(linkLoading = false) }
+        if (_state.value.settings.offlineMode) {
+            val local = _state.value.offlineTracks.firstOrNull { canonicalTrackId(it) == link.trackId }
+            if (local != null) {
+                closeArtist()
+                playQueue(listOf(local), 0)
+                _state.update { it.copy(linkNavigationId = it.linkNavigationId + 1) }
+            } else _state.update { it.copy(statusMessage = "Выключите офлайн-режим, чтобы открыть этот трек") }
+            return
         }
+        val token = authStore.token ?: run {
+            pendingTrackLink = link
+            _state.update { it.copy(showAuthDialog = true,
+                statusMessage = "Войдите в аккаунт, чтобы открыть трек") }
+            return
+        }
+        _state.update { it.copy(linkLoading = true) }
+        sharedJob = viewModelScope.launch {
+            cancellableResult {
+                val remote = api.getTracksByIds(token, listOf(link.trackId), likedIds)
+                    .firstOrNull { canonicalTrackId(it) == link.trackId }
+                    ?: error("Трек по ссылке не найден или недоступен")
+                val track = decorateTrack(remote)
+                val album = link.albumId?.let { id ->
+                    track.albumRefs.firstOrNull { it.id == id } ?: AlbumRef(id, "Альбом")
+                } ?: track.albumRefs.firstOrNull()
+                closeArtist()
+                playQueue(listOf(track), 0, source = album?.title ?: "По ссылке Яндекс Музыки", resetShuffle = true)
+                _state.update { it.copy(linkNavigationId = it.linkNavigationId + 1) }
+                if (album != null) openAlbum(SearchAlbum(album), link.trackId)
+            }.onFailure { error ->
+                if (error is AuthenticationExpiredException) pendingTrackLink = link
+                reportError(error, error.message ?: "Не удалось открыть трек. Попробуйте ещё раз")
+            }
+            _state.update { it.copy(linkLoading = false) }
+        }
+    }
+
+    fun clearLinkedTrack(navigationId: Long) {
+        _state.update { if (it.linkNavigationId == navigationId) it.copy(linkedTrackId = null) else it }
     }
 
     fun filterCatalog(query: String) {
@@ -1552,9 +1607,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private fun extractYandexTrackId(input: String): String? {
         val trimmed = input.trim()
         if (trimmed.all { it.isDigit() } && trimmed.isNotEmpty()) return trimmed
-        val match = Regex("""https?://music\.yandex\.(?:ru|com|kz|by|uz)/(?:album/\d+/)?track/(\d+)""")
-            .find(trimmed)
-        return match?.groupValues?.getOrNull(1)
+        return YandexTrackLink.parse(trimmed)?.trackId
     }
 
     private inline fun <T> cancellableResult(block: () -> T): Result<T> = try {

@@ -44,6 +44,21 @@ class ExpandedSearchSmokeTest {
         }
     }
 
+    @Test fun linkedTrackScrollsIntoViewOnSecondDiscAtNarrowWidth() {
+        val tracks = (1..35).map { Track("$it", "Очень длинное название песни номер $it", "Исполнитель") }
+        render { MainUiState(
+            selectedAlbum = SearchAlbum(AlbumRef("55", "Альбом")),
+            albumTracks = tracks,
+            albumVolumes = listOf(AlbumVolume(1, tracks.take(20)), AlbumVolume(2, tracks.drop(20))),
+            linkedTrackId = "29", linkNavigationId = 1,
+            currentTrack = tracks[28], currentQueue = listOf(tracks[28]), currentIndex = 0
+        ) }
+        compose.onNodeWithTag("album-track:28").assertIsDisplayed()
+        val row = compose.onNodeWithTag("album-track:28").boundsOnUiThread()
+        val player = compose.onNodeWithContentDescription("Открыть плеер").boundsOnUiThread()
+        org.junit.Assert.assertTrue("Linked track overlaps mini-player", row.bottom <= player.top)
+    }
+
     private fun selectSearchTab(index: Int) {
         compose.onNodeWithTag("search-tab-$index")
             .performSemanticsAction(SemanticsActions.OnClick)
