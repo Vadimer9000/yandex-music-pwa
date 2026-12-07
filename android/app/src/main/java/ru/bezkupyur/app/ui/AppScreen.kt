@@ -490,8 +490,10 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
                                     Button(onClick = { vm.openAuthDialog(true) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                         Text("Войти в Яндекс ID")
                                     }
-                                    TextButton(onClick = { vm.selectTab(AppTab.UNCENSORED) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                        Text("Каталог")
+                                    if (state.settings.showUncensoredTab) {
+                                        TextButton(onClick = { vm.selectTab(AppTab.UNCENSORED) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                            Text("Каталог")
+                                        }
                                     }
                                 }
                             } else {
@@ -506,15 +508,17 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
-                        .clickable { vm.selectTab(AppTab.UNCENSORED) }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Shield, null, tint = Ink)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text("Без купюр", style = MaterialTheme.typography.titleMedium)
-                            Text("${trackCount(state.uncensoredCount)} · ${databaseCount(state.uncensoredSourceCount)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (state.settings.showUncensoredTab) {
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable { vm.selectTab(AppTab.UNCENSORED) }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Shield, null, tint = Ink)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text("Без купюр", style = MaterialTheme.typography.titleMedium)
+                                Text("${trackCount(state.uncensoredCount)} · ${databaseCount(state.uncensoredSourceCount)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Icon(Icons.Default.ChevronRight, "Открыть каталог", tint = Muted)
                         }
-                        Icon(Icons.Default.ChevronRight, "Открыть каталог", tint = Muted)
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (state.account == null) "Из каталога" else "Сейчас в волне", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -643,13 +647,15 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
                         }
                     }
                 }
-                item(key = "catalog-title") {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Каталог «Без купюр»", style = MaterialTheme.typography.titleMedium)
-                            Text("Доступно без входа в аккаунт", color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (state.settings.showUncensoredTab) {
+                    item(key = "catalog-title") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Каталог «Без купюр»", style = MaterialTheme.typography.titleMedium)
+                                Text("Доступно без входа в аккаунт", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { vm.selectTab(AppTab.UNCENSORED) }) { Text("Открыть") }
                         }
-                        TextButton(onClick = { vm.selectTab(AppTab.UNCENSORED) }) { Text("Открыть") }
                     }
                 }
                 itemsIndexed(state.catalogTracks.take(16), key = { _, track -> track.id }) { index, track ->

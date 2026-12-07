@@ -56,7 +56,7 @@ class ExpandedSearchSmokeTest {
     }
 
     @Test fun clearSearchCancelsPendingQueryAndAllowsSearchingAgainAtNarrowWidth() {
-        render { it.copy(activeTab = AppTab.SEARCH) }
+        render { it.copy(activeTab = AppTab.SEARCH, settings = AppSettings(showUncensoredTab = true)) }
         compose.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
         compose.mainClock.autoAdvance = false
         compose.onNode(hasSetTextAction()).performTextInput("старый запрос")
@@ -75,6 +75,28 @@ class ExpandedSearchSmokeTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("   ")
         compose.onNodeWithContentDescription("Очистить поиск").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
+    }
+
+    @Test fun catalogLinksFollowVisibilitySettingAtNarrowWidth() {
+        val state = mutableStateOf(MainUiState(activeTab = AppTab.WAVE))
+        render { state.value }
+        compose.onNodeWithTag("nav-UNCENSORED").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Открыть каталог").assertDoesNotExist()
+        compose.onNodeWithText("Каталог", substring = false).assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(settings = AppSettings(showUncensoredTab = true))
+        }
+        compose.onNodeWithTag("nav-UNCENSORED").assertExists()
+        compose.onNodeWithContentDescription("Открыть каталог").assertExists()
+        compose.onNodeWithText("Каталог", substring = false).assertExists()
+        compose.runOnIdle { state.value = state.value.copy(activeTab = AppTab.SEARCH) }
+        compose.onNodeWithText("Каталог «Без купюр»").assertIsDisplayed()
+        compose.runOnIdle { state.value = state.value.copy(settings = AppSettings(showUncensoredTab = false)) }
+        compose.onNodeWithText("Каталог «Без купюр»").assertDoesNotExist()
+        compose.onNodeWithText("Открыть", substring = false).assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(activeTab = AppTab.WAVE) }
+        compose.onNodeWithContentDescription("Открыть каталог").assertDoesNotExist()
+        compose.onNodeWithText("Каталог", substring = false).assertDoesNotExist()
     }
 
     @Test fun missingTrackIdsShowDisabledNavigationAtNarrowWidth() {

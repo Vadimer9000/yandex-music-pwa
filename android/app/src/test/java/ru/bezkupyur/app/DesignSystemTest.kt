@@ -134,6 +134,7 @@ class DesignSystemTest {
             compose.setContent {
                 MusicTheme {
                     AppScreen(MainUiState(activeTab = AppTab.UNCENSORED,
+                        settings = ru.bezkupyur.app.data.AppSettings(showUncensoredTab = true),
                         uncensoredCount = tracks.size, uncensoredList = tracks,
                         currentTrack = tracks.first(), currentQueue = tracks, currentIndex = 0), vm)
                 }

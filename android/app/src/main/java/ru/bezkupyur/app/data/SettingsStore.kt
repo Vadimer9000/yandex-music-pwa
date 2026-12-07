@@ -15,7 +15,7 @@ data class AppSettings(
     val autoPlayBluetooth: Boolean = false,
     val shakeForWave: Boolean = false,
     val autoReplaceUncensored: Boolean = true,
-    val showUncensoredTab: Boolean = true
+    val showUncensoredTab: Boolean = false
 ) {
     fun toStorage(): Map<String, Any> = mapOf(
         "theme_mode" to themeMode.name,
@@ -42,7 +42,7 @@ data class AppSettings(
             autoPlayBluetooth = values["auto_play_bluetooth"] as? Boolean ?: false,
             shakeForWave = values["shake_for_wave"] as? Boolean ?: false,
             autoReplaceUncensored = values["auto_replace_uncensored"] as? Boolean ?: true,
-            showUncensoredTab = values["show_uncensored_tab"] as? Boolean ?: true
+            showUncensoredTab = values["show_uncensored_tab"] as? Boolean ?: false
         )
 
         private fun <T : Enum<T>> enumValue(value: Any?, values: Array<T>, fallback: T): T =

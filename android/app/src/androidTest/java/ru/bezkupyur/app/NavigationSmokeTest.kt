@@ -23,7 +23,8 @@ class NavigationSmokeTest {
                 factory = object : androidx.lifecycle.ViewModelProvider.Factory {
                     override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
                         @Suppress("UNCHECKED_CAST")
-                        return PlayerViewModel(ApplicationProvider.getApplicationContext<Application>(), autoStart = false) as T
+                        return PlayerViewModel(ApplicationProvider.getApplicationContext<Application>(), autoStart = false)
+                            .apply { updateSettings(state.value.settings.copy(showUncensoredTab = true)) } as T
                     }
                 }
             )

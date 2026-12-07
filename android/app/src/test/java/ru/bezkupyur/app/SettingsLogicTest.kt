@@ -20,11 +20,20 @@ class SettingsLogicTest {
         assertEquals(false, defaults.autoPlayBluetooth)
         assertEquals(false, defaults.shakeForWave)
         assertEquals(true, defaults.autoReplaceUncensored)
-        assertEquals(true, defaults.showUncensoredTab)
+        assertEquals(false, defaults.showUncensoredTab)
         assertEquals(defaults, AppSettings.fromStorage(emptyMap<String, Any>()))
 
         val custom = AppSettings(ThemeMode.LIGHT, AudioQuality.ECONOMY, true, true, 2048, true, true, false, false)
         assertEquals(custom, AppSettings.fromStorage(custom.toStorage()))
+    }
+
+    @Test
+    fun storedCatalogVisibilityPreservesBothExplicitChoices() {
+        for (visible in listOf(true, false)) {
+            val restored = AppSettings.fromStorage(mapOf("show_uncensored_tab" to visible))
+            assertEquals(visible, restored.showUncensoredTab)
+            assertEquals(restored, AppSettings.fromStorage(restored.toStorage()))
+        }
     }
 
     @Test

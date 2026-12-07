@@ -63,7 +63,7 @@ class StabilityTest {
 
     @Test fun hidingCatalogTabPersistsAndKeepsDirectAccess() {
         val vm = model()
-        vm.updateSettings(AppSettings())
+        vm.updateSettings(AppSettings(showUncensoredTab = true))
         vm.selectTab(ru.bezkupyur.app.ui.AppTab.UNCENSORED)
         vm.updateSettings(vm.state.value.settings.copy(showUncensoredTab = false))
         assertEquals(ru.bezkupyur.app.ui.AppTab.WAVE, vm.state.value.activeTab)
