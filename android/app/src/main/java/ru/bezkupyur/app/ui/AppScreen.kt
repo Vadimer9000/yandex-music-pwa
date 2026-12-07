@@ -482,7 +482,7 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
                                 CoverArt((state.currentTrack ?: tracks.firstOrNull())?.coverUrl, Modifier.size(56.dp), radius = 12)
                             }
                             Spacer(Modifier.height(12.dp))
-                            WaveVisualizer(color = moodColor, active = state.isPlaying)
+                            WaveVisualizer(color = moodColor, background = CardDark, active = state.isPlaying)
                             if (state.account != null) {
                                 Text(state.waveStation.title)
                                 if (state.waveStation.id != "user:onyourwave") TextButton(onClick = { vm.startWave() }) { Text("Вернуться к Моей волне") }
@@ -1570,7 +1570,19 @@ private fun MiniEqualizer(modifier: Modifier = Modifier, color: Color) {
 }
 
 @Composable
-private fun WaveVisualizer(color: Color, active: Boolean) {
+private fun WaveVisualizer(color: Color, background: Color, active: Boolean) {
+    // Check every stop of the card gradient, including artwork-derived colors.
+    val backgrounds = listOf(background, lerp(background, color, 0.16f), lerp(background, color, 0.38f))
+    fun contrast(candidate: Color): Float = backgrounds.minOf { surface ->
+        val foregroundLuminance = candidate.luminance()
+        val backgroundLuminance = surface.luminance()
+        (maxOf(foregroundLuminance, backgroundLuminance) + 0.05f) /
+            (minOf(foregroundLuminance, backgroundLuminance) + 0.05f)
+    }
+    val target = if (contrast(Color.White) >= contrast(Color.Black)) Color.White else Color.Black
+    val strokeColor = (0..20).asSequence()
+        .map { lerp(color.copy(alpha = 1f), target, it / 20f) }
+        .firstOrNull { contrast(it) >= 3f } ?: target
     val transition = rememberInfiniteTransition(label = "wave-visualizer")
     val phase = if (active) transition.animateFloat(0f, (2 * PI).toFloat(), animationSpec = infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing)), label = "phase").value else 0f
     Canvas(Modifier.fillMaxWidth().height(92.dp).padding(vertical = 8.dp)) {
@@ -1586,10 +1598,10 @@ private fun WaveVisualizer(color: Color, active: Boolean) {
             }
             // Layer translucent strokes to form a soft halo without a platform blur.
             for (halo in 3 downTo 1) {
-                drawPath(path, color.copy(alpha = 0.035f * (4 - halo)),
+                drawPath(path, strokeColor.copy(alpha = 0.035f * (4 - halo)),
                     style = Stroke(width = (4 + halo * 5).dp.toPx(), cap = StrokeCap.Round))
             }
-            drawPath(path, color.copy(alpha = 0.85f - line * 0.18f), style = Stroke(width = (2.5f - line * 0.5f).dp.toPx(), cap = StrokeCap.Round))
+            drawPath(path, strokeColor, style = Stroke(width = (2.5f - line * 0.5f).dp.toPx(), cap = StrokeCap.Round))
         }
     }
 }
