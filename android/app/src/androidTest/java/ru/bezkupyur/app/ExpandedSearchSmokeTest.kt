@@ -47,7 +47,7 @@ class ExpandedSearchSmokeTest {
     @Test fun linkedTrackScrollsIntoViewOnSecondDiscAtNarrowWidth() {
         val tracks = (1..35).map { Track("$it", "Очень длинное название песни номер $it", "Исполнитель") }
         render { MainUiState(
-            selectedAlbum = SearchAlbum(AlbumRef("55", "Альбом")),
+            selectedAlbum = SearchAlbum(AlbumRef(id = "55", title = "Альбом")),
             albumTracks = tracks,
             albumVolumes = listOf(AlbumVolume(1, tracks.take(20)), AlbumVolume(2, tracks.drop(20))),
             linkedTrackId = "29", linkNavigationId = 1,

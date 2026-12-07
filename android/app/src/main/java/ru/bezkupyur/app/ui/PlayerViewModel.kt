@@ -1185,7 +1185,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     ?: error("Трек по ссылке не найден или недоступен")
                 val track = decorateTrack(remote)
                 val album = link.albumId?.let { id ->
-                    track.albumRefs.firstOrNull { it.id == id } ?: AlbumRef(id, "Альбом")
+                    track.albumRefs.firstOrNull { it.id == id } ?: AlbumRef(id = id, title = "Альбом")
                 } ?: track.albumRefs.firstOrNull()
                 closeArtist()
                 playQueue(listOf(track), 0, source = album?.title ?: "По ссылке Яндекс Музыки", resetShuffle = true)
