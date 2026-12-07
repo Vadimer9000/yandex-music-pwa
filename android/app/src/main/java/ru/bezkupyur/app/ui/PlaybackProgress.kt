@@ -9,12 +9,11 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -91,7 +90,6 @@ fun PlaybackProgress(
     val displayedProgress = if (isDragging) dragProgress else normalizedProgress
     val seek by rememberUpdatedState(onSeek)
     val preview by rememberUpdatedState(onScrubPreview)
-    var trackWidth by remember { mutableStateOf(0) }
     val direction = LocalLayoutDirection.current
     val ringRadius = if (enabled && isDragging) 11.dp else 9.dp
     // Read theme colours during composition, outside Canvas draw lambdas.
@@ -117,8 +115,10 @@ fun PlaybackProgress(
             )
         }
     }
-    Box(
-        modifier = modifier.fillMaxWidth().height(48.dp).onSizeChanged { trackWidth = it.width }
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth().height(48.dp)
+            // Keep the entire ring inside the component even at 0% and 100%.
+            .padding(horizontal = 16.dp)
             .pointerInput(enabled, durationMs, direction) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -215,10 +215,11 @@ fun PlaybackProgress(
                 }
             }
         }
-        Canvas(Modifier.align(Alignment.CenterStart).offset {
-            // offset is relative to start, so Compose also mirrors the thumb in RTL.
-            IntOffset((trackWidth * displayedProgress).toInt() - 16.dp.roundToPx(), 0)
-        }.size(32.dp).testTag("playback-progress-thumb")) {
+        // Constraints are available on the first frame: no measured-width state
+        // can move the thumb after a paused timeline has already been drawn.
+        Canvas(Modifier.align(Alignment.CenterStart)
+            .offset(x = maxWidth * displayedProgress - 16.dp)
+            .size(32.dp).testTag("playback-progress-thumb")) {
             drawCircle(activeColor, radius = ringRadius.toPx(), style = Stroke(2.dp.toPx()))
         }
     }
