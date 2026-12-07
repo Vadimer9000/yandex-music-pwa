@@ -194,6 +194,38 @@ class WaveRefreshTest {
         assertFalse(player.playWhenReady)
     }
 
+    @Test fun switchingAwayFromWaveDuringRefreshPreservesNewQueue() {
+        response = batch(6, 7).setBodyDelay(150, TimeUnit.MILLISECONDS)
+        refresh()
+        player.setMediaItems(listOf(track("10").toMediaItem(false)), 0, 34_000)
+        player.playWhenReady = true
+        pump()
+        awaitRefresh()
+
+        assertEquals(listOf("6", "7"), vm.state.value.waveTracks.map { it.id })
+        assertEquals(listOf("10"), vm.state.value.currentQueue.map { it.id })
+        assertEquals(1, player.mediaItemCount)
+        assertEquals("10", player.currentMediaItem?.mediaId)
+        assertEquals("10", vm.state.value.currentTrack?.id)
+        assertEquals(34_000L, player.currentPosition)
+        assertTrue(player.playWhenReady)
+        assertFalse(vm.state.value.isWaveQueue)
+        assertNull(vm.state.value.waveError)
+    }
+
+    @Test fun seekingBackwardDuringRefreshPreservesLiveTrackAndPosition() {
+        response = batch(6, 7).setBodyDelay(150, TimeUnit.MILLISECONDS)
+        refresh()
+        player.seekTo(0, 8_000)
+        pump()
+        awaitRefresh()
+
+        assertQueue("1", "6", "7")
+        assertEquals(8_000L, player.currentPosition)
+        assertFalse(player.playWhenReady)
+        assertNull(vm.state.value.waveError)
+    }
+
     @Test fun expiredSessionKeepsQueueAndPromptsForLogin() {
         response = MockResponse().setResponseCode(401)
         refresh()
