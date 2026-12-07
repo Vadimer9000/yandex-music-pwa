@@ -1,0 +1,58 @@
+# PlaybackProgress
+
+Готовый самостоятельный компонент со всеми импортами:
+[PlaybackProgress.kt](app/src/main/java/ru/bezkupyur/app/ui/PlaybackProgress.kt).
+Для переноса скопируйте файл и при необходимости измените `package`.
+Нужны Compose Foundation, Material 3 и `lifecycle-runtime-compose`
+(в проекте уже подключены). Компонент вызывается внутри `MaterialTheme`.
+
+## Минимальный пример
+
+```kotlin
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import ru.bezkupyur.app.ui.PlaybackProgress
+import ru.bezkupyur.app.ui.PlaybackState
+
+@Composable
+fun PlaybackProgressExample() {
+    var progress by remember { mutableFloatStateOf(0.35f) }
+
+    MaterialTheme {
+        PlaybackProgress(
+            progress = progress,
+            durationMs = 180_000L,
+            playbackState = PlaybackState.Playing,
+            onSeek = { progress = it },
+        )
+    }
+}
+```
+
+Пример хранит выбранную позицию; для автоматического продвижения передавайте
+актуальную позицию плеера. Если `durationMs > 0`, доля вычисляется как
+`(positionMs.toDouble() / durationMs).toFloat().coerceIn(0f, 1f)`, иначе — `0f`.
+В `onSeek` обновите состояние и вызовите перемотку плеера на
+`(fraction.toDouble() * durationMs).toLong().coerceIn(0L, durationMs)`.
+Этот перевод применяйте только при положительной длительности.
+
+## Контракт и поведение
+
+- `progress` и аргумент `onSeek` — доля `0f..1f`, не миллисекунды.
+  Входные значения ограничиваются диапазоном; NaN и бесконечность дают `0f`.
+- `durationMs <= 0` отключает перемотку. Пауза и буферизация её разрешают.
+- Нажатие и перетаскивание вызывают `onSeek` при каждом изменении.
+  Во время жеста отображается локальная позиция; после отпускания снова
+  используется переданный `progress`. Вызывающий код должен обновлять его.
+- `Playing` анимирует три волны. `Paused` и `Buffering` останавливают фазу
+  и плавно убирают амплитуду. Анимация учитывает lifecycle и системный масштаб.
+- Компонент занимает доступную ширину и минимум 48 dp высоты, поддерживает RTL
+  и стандартную доступность Material Slider. Цвета берутся из `MaterialTheme`.
+
+Компонент не подключён к существующему плееру. Проверки рендера и перемотки
+находятся в `app/src/androidTest/java/ru/bezkupyur/app/Playback*Test.kt`;
+их запуск выполняет GitHub Actions `Verify Android`.
