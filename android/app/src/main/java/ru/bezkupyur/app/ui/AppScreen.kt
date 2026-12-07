@@ -389,6 +389,9 @@ private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache
                 SettingsSwitchRow("Встряхивание для Волны", state.settings.shakeForWave) {
                     vm.updateSettings(state.settings.copy(shakeForWave = it))
                 }
+                SettingsSwitchRow("Показать список «Моя волна»", state.settings.showMyWaveList) {
+                    vm.updateSettings(state.settings.copy(showMyWaveList = it))
+                }
             }
         }
         item(key = "uncensored") {
@@ -462,7 +465,9 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
     val moodColor = artworkColor.value
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(
         listOf(moodColor.copy(alpha = 0.19f), Color.Transparent), endY = atmosphereHeight))) {
-        TrackList(tracks, state, vm, loading = loading, empty = when {
+    TrackList(if (state.account != null && !state.settings.showMyWaveList) emptyList() else tracks, state, vm,
+        loading = loading && (state.account == null || state.settings.showMyWaveList), empty = when {
+                state.account != null && !state.settings.showMyWaveList -> "Список «Моя волна» скрыт. Включите его в настройках"
                 state.account != null -> "Волна пока пуста. Попробуйте обновить её"
                 else -> "Каталог обновляется. Попробуйте позже"
             }, header = {

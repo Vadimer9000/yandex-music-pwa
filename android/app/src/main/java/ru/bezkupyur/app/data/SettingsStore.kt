@@ -15,7 +15,8 @@ data class AppSettings(
     val autoPlayBluetooth: Boolean = false,
     val shakeForWave: Boolean = false,
     val autoReplaceUncensored: Boolean = true,
-    val showUncensoredTab: Boolean = false
+    val showUncensoredTab: Boolean = false,
+    val showMyWaveList: Boolean = true
 ) {
     fun toStorage(): Map<String, Any> = mapOf(
         "theme_mode" to themeMode.name,
@@ -26,7 +27,8 @@ data class AppSettings(
         "auto_play_bluetooth" to autoPlayBluetooth,
         "shake_for_wave" to shakeForWave,
         "auto_replace_uncensored" to autoReplaceUncensored,
-        "show_uncensored_tab" to showUncensoredTab
+        "show_uncensored_tab" to showUncensoredTab,
+        "show_my_wave_list" to showMyWaveList
     )
 
     companion object {
@@ -42,7 +44,8 @@ data class AppSettings(
             autoPlayBluetooth = values["auto_play_bluetooth"] as? Boolean ?: false,
             shakeForWave = values["shake_for_wave"] as? Boolean ?: false,
             autoReplaceUncensored = values["auto_replace_uncensored"] as? Boolean ?: true,
-            showUncensoredTab = values["show_uncensored_tab"] as? Boolean ?: false
+            showUncensoredTab = values["show_uncensored_tab"] as? Boolean ?: false,
+            showMyWaveList = values["show_my_wave_list"] as? Boolean ?: true
         )
 
         private fun <T : Enum<T>> enumValue(value: Any?, values: Array<T>, fallback: T): T =
@@ -52,6 +55,12 @@ data class AppSettings(
 
 class SettingsStore(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("bezkupyur_settings", Context.MODE_PRIVATE)
+
+    init {
+        if (!prefs.contains("show_my_wave_list")) {
+            prefs.edit().putBoolean("show_my_wave_list", prefs.all.isNotEmpty()).apply()
+        }
+    }
 
     var settings: AppSettings
         get() = AppSettings.fromStorage(prefs.all)
@@ -67,6 +76,7 @@ class SettingsStore(context: Context) {
                 putBoolean("shake_for_wave", values.getValue("shake_for_wave") as Boolean)
                 putBoolean("auto_replace_uncensored", values.getValue("auto_replace_uncensored") as Boolean)
                 putBoolean("show_uncensored_tab", values.getValue("show_uncensored_tab") as Boolean)
+                putBoolean("show_my_wave_list", values.getValue("show_my_wave_list") as Boolean)
             }.apply()
         }
 }
