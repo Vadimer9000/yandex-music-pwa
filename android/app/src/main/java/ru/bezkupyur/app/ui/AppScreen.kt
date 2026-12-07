@@ -233,9 +233,6 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             } else IconButton(onClick = { settingsOpen = true }) {
                 Icon(Icons.Default.Settings, "Настройки", tint = Muted)
             }
-            IconButton(onClick = { if (state.account == null) vm.openAuthDialog(true) else account = true }) {
-                Icon(Icons.Default.Person, if (state.account == null) "Войти в Яндекс" else "Аккаунт", tint = Ink)
-            }
         }
     }, bottomBar = {
         Column {
