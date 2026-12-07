@@ -496,88 +496,112 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
     val tracks = if (state.account != null) state.waveTracks else state.catalogTracks
     val loading = if (state.account != null) state.isLoadingWave else state.isRefreshingCatalog
     val moodColor = artworkColor.value
-    Column(Modifier.fillMaxSize()) {
-    TrackList(if (state.account != null && !state.settings.showMyWaveList) emptyList() else tracks, state, vm,
-        loading = loading && (state.account == null || state.settings.showMyWaveList), empty = when {
-                state.account != null && !state.settings.showMyWaveList -> "Список «Моя волна» скрыт. Включите его в настройках"
-                state.account != null -> "Волна пока пуста. Попробуйте обновить её"
-                else -> "Каталог обновляется. Попробуйте позже"
-            }, header = {
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    Surface(shape = RoundedCornerShape(20.dp), color = Color.Transparent,
-                        border = BorderStroke(1.dp, Hairline), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        Column(Modifier.background(Brush.verticalGradient(listOf(
-                            lerp(CardDark, moodColor, 0.38f), lerp(CardDark, moodColor, 0.16f), CardDark))).padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(if (state.account == null) "Музыка без пауз" else "В вашем ритме",
-                                        style = MaterialTheme.typography.titleLarge)
-                                    Text(if (state.account == null) "Войдите, чтобы открыть персональную волну" else "Персональная подборка Яндекс Музыки",
-                                        color = Muted, style = MaterialTheme.typography.bodySmall)
-                                }
-                                CoverArt((state.currentTrack ?: tracks.firstOrNull())?.coverUrl, Modifier.size(56.dp), radius = 12)
+    val listHidden = state.account != null && !state.settings.showMyWaveList
+    val header: @Composable () -> Unit = {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            val cardShape = RoundedCornerShape(if (listHidden) 28.dp else 20.dp)
+            Surface(shape = cardShape, color = Color.Transparent,
+                border = if (listHidden) BorderStroke(1.dp, Brush.linearGradient(listOf(
+                    Color.White.copy(alpha = 0.48f), moodColor.copy(alpha = 0.18f),
+                    Color.White.copy(alpha = 0.24f)))) else BorderStroke(1.dp, Hairline),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    .then(if (listHidden) Modifier.drawBehind {
+                        drawCircle(Brush.radialGradient(listOf(moodColor.copy(alpha = 0.24f),
+                            Color.Transparent), radius = size.maxDimension * 0.72f),
+                            radius = size.maxDimension * 0.72f)
+                    } else Modifier)
+                    .testTag("wave-card")) {
+                Column(Modifier.background(Brush.verticalGradient(listOf(
+                    lerp(CardDark, moodColor, 0.38f), lerp(CardDark, moodColor, 0.16f), CardDark)))
+                    .heightIn(min = if (listHidden) 380.dp else 0.dp)
+                    .padding(horizontal = 20.dp, vertical = if (listHidden) 28.dp else 20.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (state.account == null) "Музыка без пауз" else "В вашем ритме",
+                                style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(if (state.account == null) "Войдите, чтобы открыть персональную волну" else "Персональная подборка Яндекс Музыки",
+                                color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        CoverArt((state.currentTrack ?: tracks.firstOrNull())?.coverUrl, Modifier.size(56.dp), radius = 12)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    WaveVisualizer(color = moodColor, background = CardDark, active = state.isPlaying)
+                    if (state.account != null) {
+                        Text(state.waveStation.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (state.waveStation.id != "user:onyourwave") TextButton(onClick = { vm.startWave() }) { Text("Вернуться к Моей волне") }
+                        WaveSettingsControls(state, vm)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    if (state.account == null) {
+                        Text("Войдите в Яндекс ID для персональных рекомендаций, избранного и плейлистов. Каталог открытых версий доступен сразу.",
+                            Modifier.fillMaxWidth(), color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(12.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = { vm.openAuthDialog(true) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Text("Войти в Яндекс ID")
                             }
-                            Spacer(Modifier.height(12.dp))
-                            WaveVisualizer(color = moodColor, background = CardDark, active = state.isPlaying)
-                            if (state.account != null) {
-                                Text(state.waveStation.title)
-                                if (state.waveStation.id != "user:onyourwave") TextButton(onClick = { vm.startWave() }) { Text("Вернуться к Моей волне") }
-                                WaveSettingsControls(state, vm)
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            if (state.account == null) {
-                                Text("Войдите в Яндекс ID для персональных рекомендаций, избранного и плейлистов. Каталог открытых версий доступен сразу.",
-                                    Modifier.fillMaxWidth(), color = Muted, style = MaterialTheme.typography.bodySmall)
-                                Spacer(Modifier.height(12.dp))
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Button(onClick = { vm.openAuthDialog(true) }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                        Text("Войти в Яндекс ID")
-                                    }
-                                    if (state.settings.showUncensoredTab) {
-                                        TextButton(onClick = { vm.selectTab(AppTab.UNCENSORED) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                            Text("Каталог")
-                                        }
-                                    }
-                                }
-                            } else {
-                                Button(onClick = {
-                                    if (state.waveTracks.isEmpty()) vm.loadWave() else vm.playQueue(state.waveTracks, 0)
-                                }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 20.dp),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.isLoadingWave) {
-                                    Icon(Icons.Default.PlayArrow, null, Modifier.size(24.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(if (state.waveTracks.isEmpty()) "Моя волна" else "Слушать волну")
+                            if (state.settings.showUncensoredTab) {
+                                TextButton(onClick = { vm.selectTab(AppTab.UNCENSORED) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("Каталог")
                                 }
                             }
                         }
-                    }
-                    if (state.settings.showUncensoredTab) {
-                        Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.selectTab(AppTab.UNCENSORED) }.padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Shield, null, tint = Ink)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("Без купюр", style = MaterialTheme.typography.titleMedium)
-                                Text("${trackCount(state.uncensoredCount)} · ${databaseCount(state.uncensoredSourceCount)}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Icon(Icons.Default.ChevronRight, "Открыть каталог", tint = Muted)
+                    } else {
+                        Button(onClick = {
+                            if (state.waveTracks.isEmpty()) vm.loadWave() else vm.playQueue(state.waveTracks, 0)
+                        }, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 20.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.isLoadingWave) {
+                            Icon(Icons.Default.PlayArrow, null, Modifier.size(24.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (state.waveTracks.isEmpty()) "Моя волна" else "Слушать волну")
                         }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (state.account == null) "Из каталога" else "Сейчас в волне", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (state.account != null) IconButton(onClick = vm::refreshWave, enabled = !state.isLoadingWave) {
-                            if (state.isLoadingWave) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Default.Refresh, "Обновить волну", tint = Muted)
-                        }
-                    }
-                    if (state.account != null && state.waveError != null) {
-                        Text(state.waveError, color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
-                        TextButton(onClick = vm::refreshWave, enabled = !state.isLoadingWave) { Text("Повторить") }
                     }
                 }
-            })
+            }
+            if (state.settings.showUncensoredTab) {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable { vm.selectTab(AppTab.UNCENSORED) }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Shield, null, tint = Ink)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("Без купюр", style = MaterialTheme.typography.titleMedium)
+                        Text("${trackCount(state.uncensoredCount)} · ${databaseCount(state.uncensoredSourceCount)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(Icons.Default.ChevronRight, "Открыть каталог", tint = Muted)
+                }
+            }
+            if (!listHidden) Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (state.account == null) "Из каталога" else "Сейчас в волне", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (state.account != null) IconButton(onClick = vm::refreshWave, enabled = !state.isLoadingWave) {
+                    if (state.isLoadingWave) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Refresh, "Обновить волну", tint = Muted)
+                }
+            }
+            if (state.account != null && state.waveError != null) {
+                Text(state.waveError, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = vm::refreshWave, enabled = !state.isLoadingWave) { Text("Повторить") }
+            }
+        }
+    }
+    if (listHidden) {
+        // The parent reserves space for the mini-player. Center in the remaining viewport,
+        // but allow scrolling when controls exceed the height (small screens / large fonts).
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val viewportHeight = maxHeight
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Column(Modifier.fillMaxWidth().heightIn(min = viewportHeight).padding(vertical = 24.dp),
+                    verticalArrangement = Arrangement.Center) {
+                    header()
+                }
+            }
+        }
+    } else {
+        TrackList(tracks, state, vm, loading = loading,
+            empty = if (state.account != null) "Волна пока пуста. Попробуйте обновить её"
+                else "Каталог обновляется. Попробуйте позже", header = header)
     }
 }
 

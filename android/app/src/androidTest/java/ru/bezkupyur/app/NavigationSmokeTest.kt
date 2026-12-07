@@ -1,6 +1,12 @@
 package ru.bezkupyur.app
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import ru.bezkupyur.app.data.AccountInfo
 import androidx.compose.runtime.collectAsState
 import ru.bezkupyur.app.ui.MusicTheme
 import androidx.compose.ui.test.*
@@ -16,6 +22,36 @@ import ru.bezkupyur.app.ui.PlayerViewModel
 @RunWith(AndroidJUnit4::class)
 class NavigationSmokeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun hiddenWaveListHasNoHeadingOrPlaceholdersAtNarrowWidth() {
+        val showList = mutableStateOf(false)
+        compose.setContent {
+            val vm = androidx.lifecycle.viewmodel.compose.viewModel<PlayerViewModel>(
+                factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                        @Suppress("UNCHECKED_CAST")
+                        return PlayerViewModel(ApplicationProvider.getApplicationContext<Application>(), autoStart = false) as T
+                    }
+                }
+            )
+            val state = vm.state.collectAsState().value
+            MusicTheme {
+                Box(Modifier.width(320.dp)) {
+                    AppScreen(state.copy(account = AccountInfo("test", "test", "Test", true),
+                        settings = state.settings.copy(showMyWaveList = showList.value, showUncensoredTab = false),
+                        waveTracks = emptyList(), isLoadingWave = false, waveError = null), vm)
+                }
+            }
+        }
+        compose.onNodeWithTag("wave-card").assertIsDisplayed()
+        compose.onNodeWithText("Сейчас в волне").assertDoesNotExist()
+        compose.onNodeWithText("Треков пока нет").assertDoesNotExist()
+        compose.onNodeWithText("Список «Моя волна» скрыт", substring = true).assertDoesNotExist()
+        compose.onNode(hasText("Моя волна") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { showList.value = true }
+        compose.onNodeWithText("Сейчас в волне").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Треков пока нет").performScrollTo().assertIsDisplayed()
+    }
 
     @Test fun primaryScreensAndManualLoginAreSafeWithoutAccount() {
         compose.setContent {
