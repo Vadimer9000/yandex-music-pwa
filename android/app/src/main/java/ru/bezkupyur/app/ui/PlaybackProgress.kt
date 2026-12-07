@@ -1,6 +1,9 @@
 package ru.bezkupyur.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -13,12 +16,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,7 +66,10 @@ fun PlaybackProgress(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val dragged by interactionSource.collectIsDraggedAsState()
-    val ringRadius = if (enabled && (pressed || dragged)) 11.dp else 8.dp
+    // Slider's source reports dragging after touch slop; observe the initial down
+    // separately so a held press gives immediate visual feedback.
+    var pointerPressed by remember { mutableStateOf(false) }
+    val ringRadius = if (enabled && (pointerPressed || pressed || dragged)) 11.dp else 8.dp
     // Read theme colours during composition, outside Canvas draw lambdas.
     val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
     val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.24f else 0.12f)
@@ -78,6 +88,21 @@ fun PlaybackProgress(
                     PlaybackState.Playing -> "Воспроизведение"
                     PlaybackState.Paused -> "Пауза"
                     PlaybackState.Buffering -> "Буферизация"
+                }
+            }
+            .pointerInput(enabled) {
+                try {
+                    awaitEachGesture {
+                        awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial,
+                        )
+                        pointerPressed = true
+                        waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                        pointerPressed = false
+                    }
+                } finally {
+                    pointerPressed = false
                 }
             },
         thumb = {
