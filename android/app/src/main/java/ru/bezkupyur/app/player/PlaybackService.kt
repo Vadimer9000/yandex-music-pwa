@@ -2,25 +2,54 @@ package ru.bezkupyur.app.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Rating
+import androidx.media3.common.ThumbRating
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import kotlinx.coroutines.*
-import ru.bezkupyur.app.MainActivity
-import ru.bezkupyur.app.data.*
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import ru.bezkupyur.app.MainActivity
+import ru.bezkupyur.app.data.AuthStore
+import ru.bezkupyur.app.data.AuthenticationExpiredException
+import ru.bezkupyur.app.data.DurationCache
+import ru.bezkupyur.app.data.OfflineStore
+import ru.bezkupyur.app.data.SettingsStore
+import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.TrackLikes
+import ru.bezkupyur.app.data.UncensoredCatalog
+import ru.bezkupyur.app.data.YandexMusicApi
 
 /** Owns the playback timeline and audio resolution. */
 @OptIn(UnstableApi::class)
@@ -35,6 +64,108 @@ class PlaybackService : MediaSessionService() {
     private lateinit var catalog: UncensoredCatalog
     private lateinit var offline: OfflineStore
     private lateinit var durations: DurationCache
+    private lateinit var likes: TrackLikes
+    private var updatingLikes = false
+    private var likesRefreshJob: Job? = null
+    private val preferencesListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        updateLikeAction()
+        if (key == null || key in setOf("uid", "oauth_token", "offline_mode")) refreshLikes()
+    }
+
+    private fun refreshLikes() {
+        likesRefreshJob?.cancel()
+        likesRefreshJob = scope.launch {
+            // Coalesce keys written together by saveAccount and allow auth listeners to finish.
+            yield()
+            if (settingsStore.settings.offlineMode) return@launch
+            api.offlineMode = false
+            try {
+                likes.refresh(api)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) { /* Keep the last confirmed state. */ }
+        }
+    }
+
+    private fun updateLikeAction() {
+        val session = mediaSession ?: return
+        if (updatingLikes) return
+        updatingLikes = true
+        try {
+            val player = session.player
+            for (index in 0 until player.mediaItemCount) {
+                val item = player.getMediaItemAt(index)
+                val rating = ThumbRating(likes.isLiked(item.toTrack()))
+                if (item.mediaMetadata.userRating != rating) player.replaceMediaItem(index,
+                    item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setUserRating(rating).build()).build())
+            }
+            val track = player.currentMediaItem?.toTrack()
+            session.setCustomLayout(if (track == null) emptyList() else listOf(
+                CommandButton.Builder(if (likes.isLiked(track)) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+                    .setSessionCommand(SessionCommand(if (likes.isLiked(track)) UNLIKE else LIKE, Bundle.EMPTY))
+                    .setDisplayName(if (likes.isLiked(track)) "Убрать лайк" else "Нравится")
+                    .setEnabled(likes.canChange(track))
+                    .build()
+            ))
+        } finally { updatingLikes = false }
+    }
+
+    private fun changeLike(track: Track?, desired: Boolean): ListenableFuture<SessionResult> {
+        if (track == null || !likes.canChange(track))
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_INVALID_STATE))
+        if (likes.isLiked(track) == desired)
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        val result = SettableFuture.create<SessionResult>()
+        scope.launch {
+            try {
+                api.offlineMode = settingsStore.settings.offlineMode
+                val changed = likes.toggle(track, api)
+                result.set(SessionResult(if (changed == null) SessionResult.RESULT_ERROR_INVALID_STATE else SessionResult.RESULT_SUCCESS))
+            } catch (error: CancellationException) {
+                result.cancel(false)
+                throw error
+            } catch (error: Exception) {
+                result.set(SessionResult(if (error is AuthenticationExpiredException)
+                    SessionResult.RESULT_ERROR_SESSION_AUTHENTICATION_EXPIRED else SessionResult.RESULT_ERROR_IO))
+            }
+        }
+        return result
+    }
+
+    private val sessionCallback = object : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val defaults = super.onConnect(session, controller)
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(defaults.availableSessionCommands.buildUpon()
+                    .add(SessionCommand(LIKE, Bundle.EMPTY)).add(SessionCommand(UNLIKE, Bundle.EMPTY)).build())
+                .setAvailablePlayerCommands(defaults.availablePlayerCommands)
+                .build()
+        }
+
+        override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> =
+            when (customCommand.customAction) {
+                LIKE, UNLIKE -> changeLike(session.player.currentMediaItem?.toTrack(), customCommand.customAction == LIKE)
+                else -> super.onCustomCommand(session, controller, customCommand, args)
+            }
+
+        override fun onSetRating(session: MediaSession, controller: MediaSession.ControllerInfo,
+            rating: Rating): ListenableFuture<SessionResult> =
+            onSetRating(session, controller, session.player.currentMediaItem?.mediaId.orEmpty(), rating)
+
+        override fun onSetRating(session: MediaSession, controller: MediaSession.ControllerInfo,
+            mediaId: String, rating: Rating): ListenableFuture<SessionResult> {
+            if (rating !is ThumbRating || !rating.isRated)
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_BAD_VALUE))
+            val item = session.player.currentMediaItem?.takeIf { it.mediaId == mediaId }
+            return changeLike(item?.toTrack(), rating.isThumbsUp)
+        }
+    }
+
+    companion object {
+        internal const val LIKE = "ru.bezkupyur.app.LIKE"
+        internal const val UNLIKE = "ru.bezkupyur.app.UNLIKE"
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -45,6 +176,7 @@ class PlaybackService : MediaSessionService() {
         catalog = UncensoredCatalog(this, api.client)
         offline = OfflineStore(this, api.client)
         durations = DurationCache(this)
+        likes = TrackLikes.get(this)
         scope.launch(Dispatchers.IO) { catalog.loadFromDisk() }
         val dataSource = ResolvingDataSource.Factory(DefaultDataSource.Factory(this)) { spec ->
             if (spec.uri.scheme != "bezkupyur") spec else {
@@ -91,6 +223,10 @@ class PlaybackService : MediaSessionService() {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 val items = (0 until player.mediaItemCount).map(player::getMediaItemAt)
                 tracks = items.associate { it.mediaId to it.toTrack() }
+                updateLikeAction()
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                updateLikeAction()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 player.currentMediaItem?.mediaId?.let(audioUris::remove)
@@ -107,8 +243,13 @@ class PlaybackService : MediaSessionService() {
         // Media3 supplies transport actions, a seekable timeline and asynchronous artwork loading.
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build())
         mediaSession = MediaSession.Builder(this, player)
+            .setCallback(sessionCallback)
             .setSessionActivity(pendingIntent)
             .build()
+        getSharedPreferences("bezkupyur_auth", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(preferencesListener)
+        getSharedPreferences("bezkupyur_settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(preferencesListener)
+        scope.launch { likes.state.collect { updateLikeAction() } }
+        refreshLikes()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -120,6 +261,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        getSharedPreferences("bezkupyur_auth", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(preferencesListener)
+        getSharedPreferences("bezkupyur_settings", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(preferencesListener)
         scope.cancel()
         mediaSession?.run { player.release(); release() }
         mediaSession = null

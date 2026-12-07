@@ -3,28 +3,91 @@ package ru.bezkupyur.app
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.ThumbRating
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.junit.Assert.*
-import org.junit.Rule
-import org.junit.Test
-import org.junit.runner.RunWith
-import ru.bezkupyur.app.player.PlaybackService
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import ru.bezkupyur.app.data.AppSettings
+import ru.bezkupyur.app.data.AuthStore
+import ru.bezkupyur.app.data.SettingsStore
+import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.player.PlaybackService
+import ru.bezkupyur.app.player.toMediaItem
 
 @RunWith(AndroidJUnit4::class)
 class MediaSessionSmokeTest {
     @get:Rule val compose = createComposeRule()
+
+    @OptIn(UnstableApi::class)
+    @Test fun serviceUpdatesLikeActionAndRatingOnTrackAndAccountChanges() {
+        compose.setContent { Text("Проверка системного лайка") }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        val auth = AuthStore(app)
+        val settings = SettingsStore(app)
+        val previousSettings = settings.settings
+        // Confirmed cached likes remain visible offline; mutations must be disabled.
+        compose.runOnIdle {
+            app.getSharedPreferences("bezkupyur_track_likes", 0).edit()
+                .putStringSet("ids:like-smoke", setOf("123")).commit()
+            auth.token = "test-token"
+            auth.uid = "like-smoke"
+            settings.settings = AppSettings(offlineMode = true)
+        }
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        lateinit var future: com.google.common.util.concurrent.ListenableFuture<MediaController>
+        compose.runOnIdle { future = MediaController.Builder(app, token).buildAsync() }
+        val controller = future.get(15, TimeUnit.SECONDS)
+        fun awaitLike(liked: Boolean) {
+            compose.waitUntil(5_000) {
+                val matches = AtomicBoolean(false)
+                instrumentation.runOnMainSync {
+                    val button = controller.customLayout.singleOrNull()
+                    matches.set(button != null && button.displayName.toString() == (if (liked) "Убрать лайк" else "Нравится") &&
+                        !button.isEnabled && (controller.mediaMetadata.userRating as? ThumbRating)?.isThumbsUp == liked)
+                }
+                matches.get()
+            }
+        }
+        try {
+            compose.runOnIdle {
+                controller.setMediaItems(listOf(
+                    Track("local", "Liked", "Artist", originalYandexTrackId = "123").toMediaItem(),
+                    Track("456", "Other", "Artist").toMediaItem()))
+            }
+            awaitLike(true)
+            compose.runOnIdle { controller.seekToNextMediaItem() }
+            awaitLike(false)
+            compose.runOnIdle { controller.seekToPreviousMediaItem() }
+            awaitLike(true)
+            compose.runOnIdle { auth.clear() }
+            awaitLike(false)
+        } finally {
+            compose.runOnIdle {
+                controller.release()
+                auth.clear()
+                settings.settings = previousSettings
+                app.getSharedPreferences("bezkupyur_track_likes", 0).edit().remove("ids:like-smoke").commit()
+                app.stopService(Intent(app, PlaybackService::class.java))
+            }
+        }
+    }
 
     @Test fun serviceDecodesLocalMp3AndHandlesPlayPauseSeek() {
         compose.setContent { Text("Проверка воспроизведения") }

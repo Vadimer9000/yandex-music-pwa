@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.ThumbRating
 import org.json.JSONObject
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.referencesJson
@@ -17,6 +18,7 @@ internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Bui
     .setUri(Uri.Builder().scheme("bezkupyur").authority("track").appendPath(id).build())
     .setMediaMetadata(MediaMetadata.Builder()
         .setTitle(title).setArtist(artists)
+        .setUserRating(ThumbRating(isLiked))
         .setAlbumTitle(if (isUncensored) "Без купюр" else "Яндекс Музыка")
         .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
         .setExtras(Bundle().apply {
@@ -33,6 +35,7 @@ internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Bui
 
 internal fun MediaItem.toTrack(): Track = Track(
     id = mediaId,
+    isLiked = (mediaMetadata.userRating as? ThumbRating)?.isThumbsUp == true,
     originalYandexTrackId = mediaMetadata.extras?.getString("original_yandex_id"),
     rotorBatchId = mediaMetadata.extras?.getString("rotor_batch_id"),
     title = mediaMetadata.title?.toString().orEmpty(),

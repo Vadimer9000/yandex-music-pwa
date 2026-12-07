@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -51,6 +52,7 @@ import ru.bezkupyur.app.data.withReferencesFrom
 import ru.bezkupyur.app.data.canOpenArtist
 import ru.bezkupyur.app.data.navigationArtists
 import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.TrackLikes
 import ru.bezkupyur.app.data.UncensoredCatalog
 import ru.bezkupyur.app.data.YandexMusicApi
 import ru.bezkupyur.app.player.PlaybackService
@@ -184,7 +186,8 @@ class PlayerViewModel @JvmOverloads constructor(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: Player? = null
     private var playerListener: Player.Listener? = null
-    private val likedIds = HashSet<String>()
+    private val trackLikes = TrackLikes.get(application)
+    private val likedIds: Set<String> get() = trackLikes.state.value.ids
     private val likedArtistIds = HashSet<String>()
     private val controllerReady = CompletableDeferred<Player>()
     private var searchJob: Job? = null
@@ -197,7 +200,6 @@ class PlayerViewModel @JvmOverloads constructor(
     private var catalogJob: Job? = null
     private val downloadJobs = mutableSetOf<Job>()
     private val autoDownloadMutex = Mutex()
-    private val likingIds = HashSet<String>()
     private var downloadedIds: Set<String> = emptySet()
     private var sharedJob: Job? = null
     private var pendingTrackLink: YandexTrackLink? = null
@@ -223,6 +225,7 @@ class PlayerViewModel @JvmOverloads constructor(
 
     init {
         api.offlineMode = settingsStore.settings.offlineMode
+        observeTrackLikes()
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) {
                 catalog.loadFromDisk()
@@ -555,7 +558,6 @@ class PlayerViewModel @JvmOverloads constructor(
         mediaController?.pause()
         finishWaveTrack(false)
         authStore.clear()
-        likedIds.clear()
         likedArtistIds.clear()
         _state.update {
             it.copy(
@@ -745,7 +747,9 @@ class PlayerViewModel @JvmOverloads constructor(
     private suspend fun loadMyLibrary(token: String, uid: String) {
         _state.update { it.copy(isLoadingLibrary = true) }
         cancellableResult {
-            val ids = api.getLikedTrackIds(token, uid)
+            trackLikes.refresh(api)
+            if (authStore.token != token || authStore.uid != uid) return@cancellableResult
+            val ids = likedIds.toList()
             val artistIds = try {
                 api.getLikedArtistIds(token, uid)
             } catch (error: CancellationException) {
@@ -753,15 +757,15 @@ class PlayerViewModel @JvmOverloads constructor(
             } catch (_: Exception) {
                 emptyList()
             }
-            likedIds.clear()
-            likedIds.addAll(ids)
             likedArtistIds.clear()
             likedArtistIds.addAll(artistIds)
             val liked = api.getTracksByIds(token, ids, likedIds).map { decorateTrack(it) }
             val playlists = api.getPlaylists(token, uid)
+            if (authStore.token != token || authStore.uid != uid) return@cancellableResult
             _state.update {
                 it.copy(
-                    likedTracks = liked,
+                    likedTracks = (trackLikes.state.value.changedTracks.values.filter { canonicalTrackId(it) in likedIds } +
+                        liked.filter { canonicalTrackId(it) in likedIds }).distinctBy(::canonicalTrackId).map(::decorateTrack),
                     playlists = playlists,
                     waveTracks = it.waveTracks.map(::decorateTrack),
                     currentTrack = it.currentTrack?.let(::decorateTrack),
@@ -1420,49 +1424,43 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun toggleLike(track: Track) {
-        val token = authStore.token ?: return
-        val uid = authStore.uid ?: return
-        val likeId = canonicalTrackId(track)
-        if (!likingIds.add(likeId)) return
-        val newLiked = likeId !in likedIds && track.id !in likedIds
         viewModelScope.launch {
-            cancellableResult {
-                api.setLike(token, uid, likeId, newLiked)
-                if (track.originalYandexTrackId != null && newLiked) feedback("like", track)
-                if (authStore.token != token) {
-                    likingIds.remove(likeId)
-                    return@launch
-                }
-                if (newLiked) {
-                    likedIds.add(likeId)
-                    likedIds.add(track.id)
-                } else {
-                    likedIds.remove(likeId)
-                    likedIds.remove(track.id)
-                }
-                _state.update { state ->
-                    val likedTracks = state.likedTracks.filterNot { canonicalTrackId(it) == likeId }
-                    state.copy(
-                        currentTrack = state.currentTrack?.let(::decorateTrack),
-                        waveTracks = state.waveTracks.map { decorateTrack(it) },
-                        likedTracks = if (newLiked) listOf(decorateTrack(track)) + likedTracks.map(::decorateTrack)
-                            else likedTracks.map(::decorateTrack),
-                        playlistTracks = state.playlistTracks.map { decorateTrack(it) },
-                        searchResults = state.searchResults.map { decorateTrack(it) },
-                        artistTracks = state.artistTracks.map { decorateTrack(it) },
-                        albumTracks = state.albumTracks.map { decorateTrack(it) },
-                        catalogTracks = state.catalogTracks.map { decorateTrack(it) },
-                        uncensoredList = state.uncensoredList.map { decorateTrack(it) },
-                        offlineTracks = state.offlineTracks.map { decorateTrack(it) },
-                        historyTracks = state.historyTracks.map { decorateTrack(it) },
-                        currentQueue = state.currentQueue.map { decorateTrack(it) }
-                    )
-                }
-                if (newLiked) autoDownloadLikedTracks(listOf(track))
-            }.onFailure { e ->
+            cancellableResult { trackLikes.toggle(track, api) }.onFailure {
                 _state.update { it.copy(statusMessage = "Не удалось изменить отметку «Мне нравится»") }
             }
-            likingIds.remove(likeId)
+        }
+    }
+
+    private fun observeTrackLikes() {
+        viewModelScope.launch {
+            var previousChanges = trackLikes.state.value.changedTracks
+            trackLikes.state.collect { likes ->
+                val additions = likes.changedTracks.values.filter { canonicalTrackId(it) in likes.ids }
+                    .map { it.copy(isLiked = true) }
+                val changedIds = likes.changedTracks.keys
+                _state.update { state ->
+                    val liked = state.likedTracks.filter { canonicalTrackId(it) in likes.ids }
+                    state.copy(
+                        currentTrack = state.currentTrack?.let(::decorateTrack),
+                        waveTracks = state.waveTracks.map(::decorateTrack),
+                        likedTracks = (additions + liked.filterNot { canonicalTrackId(it) in changedIds })
+                            .distinctBy(::canonicalTrackId).map(::decorateTrack),
+                        playlistTracks = state.playlistTracks.map(::decorateTrack),
+                        searchResults = state.searchResults.map(::decorateTrack),
+                        artistTracks = state.artistTracks.map(::decorateTrack),
+                        albumTracks = state.albumTracks.map(::decorateTrack),
+                        catalogTracks = state.catalogTracks.map(::decorateTrack),
+                        uncensoredList = state.uncensoredList.map(::decorateTrack),
+                        offlineTracks = state.offlineTracks.map(::decorateTrack),
+                        historyTracks = state.historyTracks.map(::decorateTrack),
+                        currentQueue = state.currentQueue.map(::decorateTrack)
+                    )
+                }
+                val newlyLiked = additions.filter { previousChanges[canonicalTrackId(it)] != it }
+                newlyLiked.filter { it.originalYandexTrackId != null }.forEach { feedback("like", it) }
+                if (newlyLiked.isNotEmpty()) autoDownloadLikedTracks(newlyLiked)
+                previousChanges = likes.changedTracks
+            }
         }
     }
 

@@ -31,6 +31,9 @@ class AuthStore(context: Context) {
     }
 
     fun clear() {
-        prefs.edit().clear().apply()
+        // clear() does not notify listeners on Android 10 and earlier.
+        val editor = prefs.edit()
+        prefs.all.keys.forEach { editor.remove(it) }
+        editor.apply()
     }
 }
