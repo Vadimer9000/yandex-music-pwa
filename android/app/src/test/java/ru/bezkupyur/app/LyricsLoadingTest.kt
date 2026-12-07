@@ -106,6 +106,17 @@ class LyricsLoadingTest {
         assertEquals("Другой текст", vm.state.value.lyricsText)
     }
 
+    @Test fun expiredSessionPromptsLoginInsteadOfReportingMissingText() {
+        server.enqueue(MockResponse().setResponseCode(401))
+        vm.loadLyrics(track)
+        awaitLyrics()
+        assertEquals("Войдите в аккаунт заново, чтобы загрузить текст", vm.state.value.lyricsError)
+        assertNull(vm.state.value.lyricsUnavailable)
+        assertNull(vm.state.value.lyricsText)
+        assertTrue(vm.state.value.showAuthDialog)
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun offlineModeExplainsUnavailableTextWithoutNetwork() {
         vm.updateSettings(vm.state.value.settings.copy(offlineMode = true))
         vm.loadLyrics(track)

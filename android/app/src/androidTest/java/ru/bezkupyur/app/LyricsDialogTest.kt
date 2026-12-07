@@ -24,6 +24,29 @@ import ru.bezkupyur.app.ui.MusicTheme
 class LyricsDialogTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun unavailableLyricsCanBeClosedWithoutRetrying() {
+        val visible = mutableStateOf(true)
+        var requests = 0
+        compose.setContent {
+            MusicTheme {
+                Box(Modifier.requiredWidth(320.dp)) {
+                    if (visible.value) {
+                        LyricsDialog(
+                            MainUiState(lyricsTrackId = "12", lyricsUnavailable = "Текст недоступен в офлайн-режиме"),
+                            Track("12", "Трек", "Исполнитель"),
+                            onRetry = { requests++ }, onDismiss = { visible.value = false }
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Текст недоступен в офлайн-режиме").assertIsDisplayed()
+        compose.onNodeWithText("Повторить").assertDoesNotExist()
+        compose.onNodeWithText("Закрыть").performClick()
+        compose.onNodeWithText("Текст трека").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, requests) }
+    }
+
     @Test fun loadingErrorRetryMissingAndTextFitNarrowDialog() {
         val state = mutableStateOf(MainUiState(lyricsTrackId = "12", lyricsLoading = true))
         var requests = 0

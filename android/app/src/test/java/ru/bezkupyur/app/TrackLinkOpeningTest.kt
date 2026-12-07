@@ -123,6 +123,32 @@ class TrackLinkOpeningTest {
         assertNull(vm.state.value.linkedTrackId)
     }
 
+    @Test fun invalidLinkPreservesPlaybackAndAlbumWithoutNetworkRequest() {
+        enqueueTrack("12", "34")
+        vm.openTrackLink("https://music.yandex.ru/track/12")
+        awaitLink()
+        val before = vm.state.value
+
+        vm.openTrackLink("https://music.yandex.ru.evil.com/track/99")
+
+        assertEquals(before.currentTrack, vm.state.value.currentTrack)
+        assertEquals(before.selectedAlbum, vm.state.value.selectedAlbum)
+        assertEquals(before.linkNavigationId, vm.state.value.linkNavigationId)
+        assertEquals("Ссылка на трек Яндекс Музыки не распознана", vm.state.value.statusMessage)
+        assertFalse(vm.state.value.linkLoading)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun trackWithoutAlbumStillOpensInPlayer() {
+        server.enqueue(MockResponse().setBody("""{"result":[{"id":"12","title":"Single","albums":[]}]}"""))
+        vm.openSharedText("Послушай https://music.yandex.ru/track/12")
+        awaitLink()
+        assertEquals("12", vm.state.value.currentTrack?.id)
+        assertNull(vm.state.value.selectedAlbum)
+        assertNull(vm.state.value.linkedTrackId)
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun missingAccountRequestsLoginAndOfflineModeExplainsFailureWithoutNetwork() {
         auth.clear()
         vm.openTrackLink("https://music.yandex.ru/track/12")
