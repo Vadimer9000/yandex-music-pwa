@@ -2,10 +2,14 @@ package ru.bezkupyur.app
 
 import android.app.Application
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -25,11 +29,14 @@ import ru.bezkupyur.app.ui.*
 class ExpandedSearchSmokeTest {
     @get:Rule val compose = createComposeRule()
     private val store = ViewModelStore()
+    @Volatile private var imeBottomPx = 0
 
     @After fun clearViewModel() { compose.runOnIdle { store.clear() } }
 
     private fun render(state: (MainUiState) -> MainUiState) {
         compose.setContent {
+            val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+            SideEffect { imeBottomPx = imeBottom }
             val vm = androidx.lifecycle.viewmodel.compose.viewModel<PlayerViewModel>(
                 viewModelStoreOwner = object : androidx.lifecycle.ViewModelStoreOwner {
                     override val viewModelStore = store
@@ -62,6 +69,14 @@ class ExpandedSearchSmokeTest {
     private fun selectSearchTab(index: Int) {
         compose.onNodeWithTag("search-tab-$index")
             .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun submitAlbumSearch() {
+        compose.onNodeWithTag("album-track-search").performImeAction()
+        // Compose idleness does not wait for the platform IME animation. Let imePadding
+        // restore the list viewport before scrolling to a result on API 35.
+        compose.waitUntil(timeoutMillis = 5_000) { imeBottomPx == 0 }
+        compose.waitForIdle()
     }
 
     private fun SemanticsNodeInteraction.boundsOnUiThread(): androidx.compose.ui.geometry.Rect {
@@ -232,7 +247,7 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithText("Закрыть", useUnmergedTree = true).performScrollTo().performClick()
 
         scroll(hasTestTag("album-track-search")).performTextInput("Нужная")
-        compose.onNodeWithTag("album-track-search").performImeAction()
+        submitAlbumSearch()
         scroll(hasTestTag("album-track:1")).assertIsDisplayed()
         compose.onNode(hasTestTag("track-number") and hasAnyAncestor(hasTestTag("album-track:1")),
             useUnmergedTree = true).assertTextEquals("2")
@@ -240,10 +255,10 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithTag("album-track:2").assertDoesNotExist()
         compose.onNodeWithText("Диск 2").assertDoesNotExist()
         scroll(hasTestTag("album-track-search")).performTextReplacement("нет совпадений")
-        compose.onNodeWithTag("album-track-search").performImeAction()
+        submitAlbumSearch()
         scroll(hasText("Треков не найдено")).assertIsDisplayed()
         scroll(hasTestTag("album-track-search")).performTextClearance()
-        compose.onNodeWithTag("album-track-search").performImeAction()
+        submitAlbumSearch()
         scroll(hasTestTag("album-track:2")).assertIsSelected()
     }
 
