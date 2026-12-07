@@ -1852,7 +1852,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
             PlaybackScrubber(value = if (scrubbing) position else progress.positionMs.toFloat().coerceIn(0f, progress.durationMs.coerceAtLeast(1).toFloat()),
                 onValueChange = { scrubbing = true; position = it },
                 onValueChangeFinished = { if (scrubbing) vm.seekTo(position.toLong()); scrubbing = false },
-                enabled = progress.durationMs > 0 && !state.isLoadingTrack, valueRange = 0f..progress.durationMs.coerceAtLeast(1).toFloat())
+                enabled = progress.durationMs > 0 && !state.isLoadingTrack, valueRange = 0f..progress.durationMs.coerceAtLeast(1).toFloat(),
+                isPlaying = state.isPlaying, trackId = track.id)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatTime(if (scrubbing) position.toLong() else progress.positionMs), color = Muted,
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
@@ -2051,26 +2052,6 @@ private fun CoverArt(url: String?, modifier: Modifier, radius: Int = 8) {
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             onLoading = { loading = true }, onSuccess = { loading = false }, onError = { loading = false })
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PlaybackScrubber(value: Float, onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit, enabled: Boolean, valueRange: ClosedFloatingPointRange<Float>) {
-    val foreground = Accent.copy(alpha = if (enabled) 1f else 0.35f)
-    val trackColor = Hairline
-    Slider(value = value, onValueChange = onValueChange, onValueChangeFinished = onValueChangeFinished,
-        enabled = enabled, valueRange = valueRange,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "Позиция воспроизведения" },
-        thumb = { Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(foreground)) },
-        track = { slider ->
-            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-                val fraction = ((slider.value - valueRange.start) / (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                val start = androidx.compose.ui.geometry.Offset(0f, center.y)
-                drawLine(trackColor, start, androidx.compose.ui.geometry.Offset(size.width, center.y), size.height, StrokeCap.Round)
-                drawLine(foreground, start, androidx.compose.ui.geometry.Offset(size.width * fraction, center.y), size.height, StrokeCap.Round)
-            }
-        })
 }
 
 @Composable
