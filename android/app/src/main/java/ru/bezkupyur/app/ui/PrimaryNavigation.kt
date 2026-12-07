@@ -41,7 +41,7 @@ private val destinations = listOf(
 @Composable
 internal fun PrimaryNavigation(activeTab: AppTab, showUncensoredTab: Boolean = true, onSelect: (AppTab) -> Unit) {
     val visibleDestinations = destinations.filter { showUncensoredTab || it.tab != AppTab.UNCENSORED }
-    Column(Modifier.fillMaxWidth().background(BgDark.copy(alpha = 0.94f)).navigationBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(CardDark).navigationBarsPadding()) {
         HorizontalDivider(color = Hairline)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val density = LocalDensity.current

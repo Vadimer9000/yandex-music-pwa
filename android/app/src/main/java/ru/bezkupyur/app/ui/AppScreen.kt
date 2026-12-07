@@ -1564,7 +1564,7 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = BgDark, contentColor = MaterialTheme.colorScheme.onSurface
+        containerColor = CardDark, contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
@@ -2031,7 +2031,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
         }
     }
     if (showQueue) {
-        ModalBottomSheet(onDismissRequest = { showQueue = false }, containerColor = BgDark, contentColor = MaterialTheme.colorScheme.onSurface) {
+        ModalBottomSheet(onDismissRequest = { showQueue = false }, containerColor = CardDark, contentColor = MaterialTheme.colorScheme.onSurface) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Очередь воспроизведения", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

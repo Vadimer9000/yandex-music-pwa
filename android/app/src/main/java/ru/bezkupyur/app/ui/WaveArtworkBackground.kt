@@ -89,6 +89,7 @@ internal fun WaveArtworkCard(
 ) {
     val shape = RoundedCornerShape(if (expanded) 28.dp else 20.dp)
     val surface = CardDark
+    val borderTint = Ink
     Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         if (expanded) WaveArtworkBackground(artworkColor, isPlaying, Modifier.matchParentSize())
         Surface(shape = shape, color = Color.Transparent, contentColor = Ink,
@@ -98,8 +99,8 @@ internal fun WaveArtworkCard(
                 val tint = artworkColor.value
                 val fill = Brush.verticalGradient(listOf(
                     lerp(surface, tint, 0.38f), lerp(surface, tint, 0.16f), surface))
-                val border = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.48f),
-                    tint.copy(alpha = 0.18f), Color.White.copy(alpha = 0.24f)))
+                val border = Brush.linearGradient(listOf(borderTint.copy(alpha = 0.48f),
+                    tint.copy(alpha = 0.18f), borderTint.copy(alpha = 0.24f)))
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val stroke = Stroke(1.dp.toPx())
                 onDrawWithContent {
