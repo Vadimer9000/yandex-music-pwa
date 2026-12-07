@@ -5,6 +5,10 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -81,7 +85,8 @@ fun PlaybackProgress(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val dragged by interactionSource.collectIsDraggedAsState()
-    val ringRadius = if (enabled && (pressed || dragged)) 11.dp else 8.dp
+    var pointerPressed by remember { mutableStateOf(false) }
+    val ringRadius = if (enabled && (pointerPressed || pressed || dragged)) 11.dp else 8.dp
     // Read theme colours during composition, outside Canvas draw lambdas.
     val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
     val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.24f else 0.12f)
@@ -119,6 +124,20 @@ fun PlaybackProgress(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .pointerInput(enabled) {
+                try {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        pointerPressed = enabled
+                        do {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        } while (event.changes.any { it.pressed })
+                        pointerPressed = false
+                    }
+                } finally {
+                    pointerPressed = false
+                }
+            }
             .semantics {
                 contentDescription = "Позиция воспроизведения"
                 stateDescription = when (playbackState) {
