@@ -519,7 +519,15 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (state.account == null) "Из каталога" else "Сейчас в волне", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (state.account != null) IconButton(onClick = { vm.loadWave() }) { Icon(Icons.Default.Refresh, "Обновить волну", tint = Muted) }
+                        if (state.account != null) IconButton(onClick = vm::refreshWave, enabled = !state.isLoadingWave) {
+                            if (state.isLoadingWave) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Default.Refresh, "Обновить волну", tint = Muted)
+                        }
+                    }
+                    if (state.account != null && state.waveError != null) {
+                        Text(state.waveError, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+                        TextButton(onClick = vm::refreshWave, enabled = !state.isLoadingWave) { Text("Повторить") }
                     }
                 }
             })

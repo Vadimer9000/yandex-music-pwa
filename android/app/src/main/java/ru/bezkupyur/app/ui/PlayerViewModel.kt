@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -136,6 +138,7 @@ data class MainUiState(
     val downloadingIds: Set<String> = emptySet(),
     val settings: AppSettings = AppSettings(),
     val isLoadingWave: Boolean = false,
+    val waveError: String? = null,
     val isLoadingLibrary: Boolean = false,
     val isLoadingList: Boolean = false
 )
@@ -183,6 +186,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private var playbackJob: Job? = null
     private var playlistJob: Job? = null
     private var waveJob: Job? = null
+    private var waveRequestId = 0L
     private var authJob: Job? = null
     private var catalogJob: Job? = null
     private val downloadJobs = mutableSetOf<Job>()
@@ -553,6 +557,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 searchHasMore = emptySet(),
                 isLoadingList = false,
                 isLoadingWave = false,
+                waveError = null,
                 isLoadingLibrary = false,
                 isLoadingTrack = false,
                 currentTrack = it.currentTrack?.copy(isLiked = false),
@@ -658,36 +663,69 @@ class PlayerViewModel @JvmOverloads constructor(
         waveJob?.cancel()
         loadWave(settings = settings)
     }
+    fun refreshWave() {
+        if (_state.value.settings.offlineMode) {
+            _state.update { it.copy(waveError = "Выключите офлайн-режим, чтобы обновить волну") }
+            return
+        }
+        loadWave()
+    }
+
     fun loadWave(append: Boolean = false, start: Boolean = false, settings: WaveSettings? = null) {
         if (_state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         if (waveJob?.isActive == true) return
         val station = _state.value.waveStation
+        val requestId = ++waveRequestId
         waveJob = viewModelScope.launch {
-            _state.update { it.copy(isLoadingWave = true) }
-            cancellableResult {
-                if (settings != null) api.setWaveSettings(token, station.id, settings)
-                val old = _state.value.waveTracks
-                val batch = api.getWave(token, station.id, if (append) old.lastOrNull()?.originalYandexTrackId else null)
-                val tracks = batch.tracks.map(::decorateTrack)
-                val ctrl = mediaController
-                val isWave = ctrl?.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true
-                val prefix = if (append) old else if (isWave && !start) _state.value.currentQueue.take(ctrl!!.currentMediaItemIndex + 1) else emptyList()
-                val merged = WaveRotor.append(prefix, tracks)
-                _state.update { it.copy(waveStation = station.copy(batchId = batch.batchId, settings = settings ?: station.settings), waveTracks = merged) }
-                if (isWave && !start) {
-                    if (!append && ctrl!!.currentMediaItemIndex + 1 < ctrl.mediaItemCount)
-                        ctrl.removeMediaItems(ctrl.currentMediaItemIndex + 1, ctrl.mediaItemCount)
-                    ctrl!!.addMediaItems(merged.drop(prefix.size).map { it.toMediaItem(true) })
-                    if (append && merged.size > prefix.size && ctrl.playbackState == Player.STATE_ENDED && ctrl.hasNextMediaItem()) {
-                        ctrl.seekToNextMediaItem()
-                        ctrl.prepare()
-                        ctrl.play()
+            _state.update { it.copy(isLoadingWave = true, waveError = null) }
+            try {
+                cancellableResult {
+                    if (settings != null) api.setWaveSettings(token, station.id, settings)
+                    val old = _state.value.waveTracks
+                    val anchor = if (start) null else if (append) old.lastOrNull() else
+                        _state.value.currentTrack.takeIf { _state.value.isWaveQueue } ?: old.lastOrNull()
+                    val batch = api.getWave(token, station.id, anchor?.let { it.originalYandexTrackId ?: it.id })
+                    currentCoroutineContext().ensureActive()
+                    val tracks = batch.tracks.map(::decorateTrack)
+                    check(tracks.isNotEmpty()) { "Волна вернула пустую подборку. Попробуйте ещё раз" }
+                    val ctrl = mediaController
+                    val isWave = ctrl?.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true
+                    // Read the live timeline after the request: playback may have advanced meanwhile.
+                    val queue = if (isWave) (0 until ctrl!!.mediaItemCount).map {
+                        decorateTrack(ctrl.getMediaItemAt(it).toTrack())
+                    } else emptyList()
+                    val prefix = when {
+                        start -> emptyList()
+                        isWave && append -> queue
+                        isWave -> queue.take(ctrl!!.currentMediaItemIndex + 1)
+                        append -> _state.value.waveTracks
+                        else -> emptyList()
                     }
+                    val merged = WaveRotor.append(prefix, tracks)
+                    val incoming = merged.drop(prefix.size)
+                    check(incoming.isNotEmpty()) { "В волне пока нет новых треков. Попробуйте ещё раз" }
+                    if (isWave && !start) {
+                        // One timeline edit keeps the current media item, position and playback intent.
+                        ctrl!!.replaceMediaItems(prefix.size, ctrl.mediaItemCount, incoming.map { it.toMediaItem(true) })
+                        syncControllerQueue(ctrl)
+                        if (append && ctrl.playbackState == Player.STATE_ENDED && ctrl.hasNextMediaItem()) {
+                            ctrl.seekToNextMediaItem()
+                            ctrl.prepare()
+                            ctrl.play()
+                        }
+                    }
+                    _state.update { it.copy(waveStation = station.copy(batchId = batch.batchId,
+                        settings = settings ?: station.settings), waveTracks = merged) }
+                    if (start) playQueue(_state.value.waveTracks, 0)
+                }.onFailure { error ->
+                    _state.update { it.copy(waveError = error.message ?: "Не удалось загрузить волну") }
+                    if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
                 }
-                if (start) playQueue(_state.value.waveTracks, 0)
-            }.onFailure { reportError(it, "Не удалось загрузить волну") }
-            _state.update { it.copy(isLoadingWave = false) }
+            } finally {
+                // An older cancelled request must not hide a newer request's progress.
+                if (requestId == waveRequestId) _state.update { it.copy(isLoadingWave = false) }
+            }
         }
     }
 
