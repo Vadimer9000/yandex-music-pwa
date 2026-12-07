@@ -5,10 +5,8 @@ import android.content.ContextWrapper
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import ru.bezkupyur.app.player.toMediaItem
-import ru.bezkupyur.app.player.toTrack
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -30,6 +28,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import ru.bezkupyur.app.data.*
+import ru.bezkupyur.app.player.toMediaItem
+import ru.bezkupyur.app.player.toTrack
 import ru.bezkupyur.app.ui.PlayerViewModel
 import ru.bezkupyur.app.ui.extractOAuthToken
 import java.util.concurrent.TimeUnit
@@ -87,11 +87,19 @@ class StabilityTest {
         return OfflineStore(context, OkHttpClient())
     }
 
+    private fun prepareAuthenticatedLibrary() {
+        AuthStore(app).apply { token = "test-token"; uid = "12" }
+        // Likes are available only after a confirmed library snapshot. Keep these
+        // auto-download tests independent of persisted likes and auth notifications.
+        app.getSharedPreferences("bezkupyur_track_likes", 0).edit().clear()
+            .putStringSet("ids:12", emptySet()).commit()
+    }
+
     private fun audio() = ByteArray(4096).also { it[0] = 73; it[1] = 68; it[2] = 51 }
     private fun result(id: String, title: String) = """{"result":{"tracks":{"results":[{"id":"$id","title":"$title","artists":[]}]}}}"""
 
     @Test fun autoDownloadStartsAfterLikeButNotUnlike() = runBlocking<Unit> {
-        AuthStore(app).apply { token = "test-token"; uid = "12" }
+        prepareAuthenticatedLibrary()
         val vm = model()
         vm.updateSettings(AppSettings(autoDownload = true))
         val track = Track("123", "Liked", "Artist")
@@ -110,7 +118,7 @@ class StabilityTest {
     }
 
     @Test fun unlikeKeepsDownloadedAudioAndStopsNewAutomaticRequests() = runBlocking<Unit> {
-        AuthStore(app).apply { token = "test-token"; uid = "12" }
+        prepareAuthenticatedLibrary()
         // Like requests require a numeric Yandex track ID.
         val track = Track("987654321", "Cached", "Artist")
         val offline = OfflineStore(app, OkHttpClient())
@@ -138,7 +146,7 @@ class StabilityTest {
     }
 
     @Test fun disabledAutoDownloadDoesNotStartOnLikeAndManualDownloadStillWorks() = runBlocking<Unit> {
-        AuthStore(app).apply { token = "test-token"; uid = "12" }
+        prepareAuthenticatedLibrary()
         val vm = model()
         vm.updateSettings(AppSettings(autoDownload = false))
         val track = Track("123", "Liked", "Artist")
@@ -158,6 +166,7 @@ class StabilityTest {
     @Test fun librarySyncDoesNotDownloadWhenDisabled() = verifyLibraryAutoDownload(false)
 
     private fun verifyLibraryAutoDownload(enabled: Boolean) = runBlocking<Unit> {
+        prepareAuthenticatedLibrary()
         val downloadRequests = java.util.concurrent.atomic.AtomicInteger()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
