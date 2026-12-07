@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
 import ru.bezkupyur.app.data.ThemeMode
 import ru.bezkupyur.app.ui.MusicTheme
 import ru.bezkupyur.app.ui.AppScreen
@@ -68,14 +67,12 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
             SideEffect {
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = false
-                    isAppearanceLightNavigationBars = !dark
-                }
-                if (Build.VERSION.SDK_INT < 35) {
-                    val barColor = if (dark) android.graphics.Color.rgb(11, 11, 14)
-                    else android.graphics.Color.rgb(245, 245, 247)
-                    window.navigationBarColor = barColor
+                val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    window.isStatusBarContrastEnforced = false
+                    window.isNavigationBarContrastEnforced = false
                 }
             }
             MusicTheme(state.settings.themeMode) {

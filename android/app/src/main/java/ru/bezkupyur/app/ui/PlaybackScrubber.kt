@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +52,7 @@ internal fun PlaybackScrubber(
     isPlaying: Boolean = false,
     trackId: String? = null
 ) {
-    val foreground = Color.White.copy(alpha = if (enabled) 1f else 0.35f)
+    val foreground = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f)
     val trackColor = Hairline
     val phase = remember(trackId) { Animatable(0f) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle

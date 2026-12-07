@@ -188,13 +188,19 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         onDismissRequest = { fullPlayer = false },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        val lightSystemBars = BgDark.luminance() >= 0.5f
         val view = LocalView.current
         SideEffect {
             val window = (view.parent as? DialogWindowProvider)?.window
             if (window != null) {
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 if (android.os.Build.VERSION.SDK_INT >= 29) window.isStatusBarContrastEnforced = false
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = lightSystemBars
+                    isAppearanceLightNavigationBars = lightSystemBars
+                }
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             }
         }
         val visibility = remember { MutableTransitionState(false) }
@@ -214,18 +220,22 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         }
     }
 
-    val waveBackground = !settingsOpen && state.selectedAlbum == null &&
-        state.selectedArtist == null && state.activeTab == AppTab.WAVE
     val backgroundColor = BgDark
+    val headerTint = when {
+        state.selectedArtist != null -> rememberArtworkColor(state.selectedArtist.coverUrl)
+        state.selectedAlbum != null -> rememberArtworkColor(state.selectedAlbum.coverUrl)
+        state.activeTab == AppTab.MY -> rememberArtworkColor(state.selectedPlaylist?.coverUrl)
+        else -> artworkColor.value
+    }
     val atmosphereHeight = with(LocalDensity.current) { 360.dp.toPx() }
     Box(Modifier.fillMaxSize().background(backgroundColor).drawBehind {
-        if (waveBackground) {
+        if (!settingsOpen) {
             drawRect(Brush.verticalGradient(
-                listOf(artworkColor.value.copy(alpha = 0.19f), Color.Transparent),
+                listOf(headerTint.copy(alpha = 0.19f), Color.Transparent),
                 endY = atmosphereHeight))
         }
     }) {
-        Scaffold(containerColor = Color.Transparent, snackbarHost = {
+        Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = {
             SnackbarHost(snackbar) { data ->
                 Surface(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -241,7 +251,6 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             }
         }, topBar = {
             Row(Modifier.fillMaxWidth().statusBarsPadding()
-                .background(if (waveBackground) Color.Transparent else BgDark.copy(alpha = 0.96f))
                 .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (!settingsOpen && state.selectedAlbum != null) IconButton(onClick = vm::closeAlbum) {
@@ -318,15 +327,6 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                     modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).testTag("track-link-loading"))
             }
         }
-        LightStatusBarScrim()
-    }
-}
-
-@Composable
-private fun LightStatusBarScrim() {
-    if (BgDark.luminance() >= 0.5f) {
-        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
-            .background(Color.Black.copy(alpha = 0.65f)))
     }
 }
 
@@ -1378,9 +1378,7 @@ private fun Collection(state: MainUiState, vm: PlayerViewModel) {
 @Composable
 private fun CollectionHeader(title: String, coverUrl: String?, tracks: List<Track>,
     state: MainUiState, vm: PlayerViewModel, likedCollection: Boolean = false, onWave: () -> Unit) {
-    val color = if (likedCollection) Color(0xFF9B438A) else rememberArtworkColor(coverUrl)
-    Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
-        listOf(lerp(BgDark, color, 0.36f), lerp(BgDark, color, 0.14f), BgDark))).padding(16.dp),
+    Column(Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (likedCollection) LikedCoverArt(Modifier.size(112.dp))
         else CoverArt(coverUrl, Modifier.size(112.dp), radius = 16)
@@ -1566,7 +1564,7 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = BgDark
+        containerColor = BgDark, contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
@@ -1799,6 +1797,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
     onOpenArtist: (ArtistRef) -> Unit, onOpenAlbum: (AlbumRef) -> Unit) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
+    var scrubPreview by remember(track.id) { mutableStateOf<Float?>(null) }
     val artists by trackArtists(track, state, vm)
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
@@ -1937,6 +1936,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                             state.isPlaying -> PlaybackState.Playing
                             else -> PlaybackState.Paused
                         },
+                        onScrubPreview = { scrubPreview = it },
                         onSeek = { fraction ->
                             if (progress.durationMs > 0 && !state.isLoadingTrack) {
                                 vm.seekTo((fraction.toDouble() * progress.durationMs).toLong()
@@ -1946,7 +1946,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(progress.positionMs), color = Muted,
+                    Text(formatTime(scrubPreview?.let { (it.toDouble() * progress.durationMs).toLong() }
+                        ?: progress.positionMs), color = Muted,
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
                     if (progress.durationMs > 0) Text(formatTime(progress.durationMs), color = Muted,
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
@@ -2028,10 +2029,9 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                 Spacer(Modifier.height(24.dp))
             }
         }
-        LightStatusBarScrim()
     }
     if (showQueue) {
-        ModalBottomSheet(onDismissRequest = { showQueue = false }, containerColor = BgDark) {
+        ModalBottomSheet(onDismissRequest = { showQueue = false }, containerColor = BgDark, contentColor = MaterialTheme.colorScheme.onSurface) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("Очередь воспроизведения", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

@@ -28,6 +28,43 @@ import ru.bezkupyur.app.ui.*
 class DesignSystemTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun screenHeadingsUseThemeForegroundAcrossRoutes() {
+        val mode = mutableStateOf(ru.bezkupyur.app.data.ThemeMode.DARK)
+        val screen = mutableStateOf(MainUiState())
+        var expected = androidx.compose.ui.graphics.Color.Unspecified
+        val models = androidx.lifecycle.ViewModelStore()
+        lateinit var vm: PlayerViewModel
+        compose.runOnIdle {
+            vm = PlayerViewModel(org.robolectric.RuntimeEnvironment.getApplication(), autoStart = false)
+            models.put("player", vm)
+        }
+        try {
+            compose.setContent {
+                MusicTheme(mode.value) {
+                    expected = androidx.compose.material3.MaterialTheme.colorScheme.onBackground
+                    Box(Modifier.requiredWidth(320.dp)) { AppScreen(screen.value, vm) }
+                }
+            }
+            val routes = AppTab.entries.map { MainUiState(activeTab = it) } + listOf(
+                MainUiState(selectedArtist = ru.bezkupyur.app.data.SearchArtist(
+                    ru.bezkupyur.app.data.ArtistRef(id = "artist", name = "Исполнитель"))),
+                MainUiState(selectedAlbum = ru.bezkupyur.app.data.SearchAlbum(
+                    ru.bezkupyur.app.data.AlbumRef(id = "album", title = "Альбом")))
+            )
+            for (theme in listOf(ru.bezkupyur.app.data.ThemeMode.DARK, ru.bezkupyur.app.data.ThemeMode.LIGHT)) {
+                for (route in routes) {
+                    compose.runOnIdle { mode.value = theme; screen.value = route }
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    compose.onNodeWithTag("screen-title").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                    assertEquals("Heading foreground for $theme / ${route.activeTab}",
+                        expected, layouts.single().layoutInput.style.color)
+                }
+            }
+        } finally {
+            compose.runOnIdle { models.clear() }
+        }
+    }
+
     @Test fun manualLoginRequiresNonBlankToken() {
         compose.setContent {
             MusicTheme { YandexAuthDialog(onToken = {}, onDismiss = {}) }

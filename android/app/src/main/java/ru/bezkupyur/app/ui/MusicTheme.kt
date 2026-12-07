@@ -1,5 +1,6 @@
 package ru.bezkupyur.app.ui
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -37,13 +38,13 @@ private val LightPalette = MusicPalette(
 internal val LocalMusicPalette = staticCompositionLocalOf { DarkPalette }
 internal val OfflineGreen = Color(0xFF42B883)
 
-internal val Accent: Color @Composable get() = LocalMusicPalette.current.accent
-internal val BgDark: Color @Composable get() = LocalMusicPalette.current.background
-internal val CardDark: Color @Composable get() = LocalMusicPalette.current.surface
-internal val RaisedDark: Color @Composable get() = LocalMusicPalette.current.raised
-internal val Hairline: Color @Composable get() = LocalMusicPalette.current.divider
-internal val Muted: Color @Composable get() = LocalMusicPalette.current.muted
-internal val Ink: Color @Composable get() = LocalMusicPalette.current.text
+internal val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
+internal val BgDark: Color @Composable get() = MaterialTheme.colorScheme.background
+internal val CardDark: Color @Composable get() = MaterialTheme.colorScheme.surface
+internal val RaisedDark: Color @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+internal val Hairline: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
+internal val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val Ink: Color @Composable get() = MaterialTheme.colorScheme.onSurface
 
 @Composable
 fun MusicTheme(themeMode: ThemeMode = ThemeMode.DARK, content: @Composable () -> Unit) {
@@ -92,7 +93,9 @@ fun MusicTheme(themeMode: ThemeMode = ThemeMode.DARK, content: @Composable () ->
             labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
             labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
             labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 16.sp)),
-        content = content
+        content = {
+            CompositionLocalProvider(LocalContentColor provides colorScheme.onBackground, content = content)
+        }
         )
     }
 }

@@ -1,5 +1,7 @@
 package ru.bezkupyur.app
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,12 +33,18 @@ class PlaybackProgressSeekTest {
         val direction = mutableStateOf(LayoutDirection.Ltr)
         val duration = mutableLongStateOf(100_000L)
         val seeks = mutableListOf<Float>()
+        val progress = mutableStateOf(0.2f)
+        val previews = mutableListOf<Float?>()
+        var parentDrags = 0
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction.value) {
                 MusicTheme {
-                    Box(Modifier.width(320.dp)) {
+                    Box(Modifier.width(320.dp).pointerInput(Unit) {
+                        detectVerticalDragGestures { _, _ -> parentDrags++ }
+                    }) {
                         // Deliberately delay external progress to exercise the local preview.
-                        PlaybackProgress(0.2f, duration.longValue, PlaybackState.Paused, { seeks.add(it) })
+                        PlaybackProgress(progress.value, duration.longValue, PlaybackState.Paused,
+                            { seeks.add(it) }, onScrubPreview = { previews.add(it) })
                     }
                 }
             }
@@ -57,20 +65,29 @@ class PlaybackProgressSeekTest {
             }
             val preview = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
             assertEquals(if (layout == LayoutDirection.Ltr) 0.9f else 0.1f, preview, 0.06f)
-            // Slider consumes drag events; subsequent moves must keep the preview alive.
+            compose.runOnIdle { progress.value = 0.4f }
+            assertEquals(preview, timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0.001f)
+            // Vertical drift must not transfer the gesture to a scrolling/swiping parent.
             timeline.performTouchInput {
-                moveTo(Offset(width * 0.65f, centerY))
+                moveTo(Offset(width * 0.65f, centerY + height * 0.4f))
             }
             val continuedPreview = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
             assertEquals(if (layout == LayoutDirection.Ltr) 0.65f else 0.35f, continuedPreview, 0.06f)
             compose.runOnIdle {
                 assertEquals(continuedPreview, seeks.last(), 0.001f)
             }
+            compose.runOnIdle {
+                assertEquals(continuedPreview, previews.last()!!, 0.001f)
+                assertEquals(0, parentDrags)
+            }
             timeline.performTouchInput { up() }
+            compose.runOnIdle { assertEquals(null, previews.last()) }
             compose.runOnIdle { assertTrue(seeks.all { it.isFinite() && it in 0f..1f }) }
             val restored = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
-            assertEquals(0.2f, restored, 0.001f)
+            assertEquals(0.4f, restored, 0.001f)
         }
+        timeline.performTouchInput { down(center); moveTo(Offset(width * 0.8f, centerY)); cancel() }
+        compose.runOnIdle { assertEquals(null, previews.last()) }
         for (unknownDuration in listOf(0L, -1L)) {
             compose.runOnIdle { duration.longValue = unknownDuration; seeks.clear() }
             timeline.performTouchInput {

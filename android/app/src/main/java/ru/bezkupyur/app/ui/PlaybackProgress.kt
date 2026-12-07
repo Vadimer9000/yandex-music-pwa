@@ -9,17 +9,22 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,7 +75,6 @@ enum class PlaybackState {
  * Three waves taper to the played segment's edges. Playing moves the waves;
  * pause and buffering freeze their phase and ease their amplitude down to zero.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaybackProgress(
     progress: Float,
@@ -78,15 +82,18 @@ fun PlaybackProgress(
     playbackState: PlaybackState,
     onSeek: (progress: Float) -> Unit,
     modifier: Modifier = Modifier,
+    onScrubPreview: (Float?) -> Unit = {},
 ) {
     val normalizedProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
     val enabled = durationMs > 0L
-    var seekPreview by remember(durationMs) { mutableStateOf<Float?>(null) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val dragged by interactionSource.collectIsDraggedAsState()
-    var pointerPressed by remember { mutableStateOf(false) }
-    val ringRadius = if (enabled && (pointerPressed || pressed || dragged)) 11.dp else 8.dp
+    var isDragging by remember(durationMs) { mutableStateOf(false) }
+    var dragProgress by remember(durationMs) { mutableStateOf(0f) }
+    val displayedProgress = if (isDragging) dragProgress else normalizedProgress
+    val seek by rememberUpdatedState(onSeek)
+    val preview by rememberUpdatedState(onScrubPreview)
+    var trackWidth by remember { mutableStateOf(0) }
+    val direction = LocalLayoutDirection.current
+    val ringRadius = if (enabled && isDragging) 11.dp else 9.dp
     // Read theme colours during composition, outside Canvas draw lambdas.
     val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
     val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.24f else 0.12f)
@@ -110,99 +117,109 @@ fun PlaybackProgress(
             )
         }
     }
-    Slider(
-        value = seekPreview ?: normalizedProgress,
-        onValueChange = { value ->
-            val fraction = value.coerceIn(0f, 1f)
-            seekPreview = fraction
-            onSeek(fraction)
-        },
-        onValueChangeFinished = { seekPreview = null },
-        enabled = enabled,
-        interactionSource = interactionSource,
-        valueRange = 0f..1f,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .pointerInput(enabled) {
-                try {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        pointerPressed = enabled
+    Box(
+        modifier = modifier.fillMaxWidth().height(48.dp).onSizeChanged { trackWidth = it.width }
+            .pointerInput(enabled, durationMs, direction) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                    fun update(x: Float) {
+                        val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        dragProgress = if (direction == LayoutDirection.Rtl) 1f - fraction else fraction
+                        preview(dragProgress)
+                        seek(dragProgress)
+                    }
+                    isDragging = true
+                    down.consume()
+                    try {
+                        update(down.position.x)
                         do {
                             val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                        } while (event.changes.any { it.pressed })
-                        pointerPressed = false
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            update(change.position.x)
+                        } while (change.pressed)
+                    } finally {
+                        // Commit before releasing the local preview, including cancellation.
+                        seek(dragProgress)
+                        isDragging = false
+                        preview(null)
                     }
-                } finally {
-                    pointerPressed = false
                 }
             }
             .semantics {
                 contentDescription = "Позиция воспроизведения"
+                progressBarRangeInfo = ProgressBarRangeInfo(displayedProgress, 0f..1f)
+                if (!enabled) disabled()
+                setProgress { value ->
+                    if (enabled && value.isFinite()) {
+                        seek(value.coerceIn(0f, 1f))
+                        true
+                    } else false
+                }
                 stateDescription = when (playbackState) {
                     PlaybackState.Playing -> "Воспроизведение"
                     PlaybackState.Paused -> "Пауза"
                     PlaybackState.Buffering -> "Буферизация"
                 }
             },
-        thumb = {
-            // Fixed bounds keep the timeline and touch geometry still on press.
-            Canvas(Modifier.size(32.dp).testTag("playback-progress-thumb")) {
-                drawCircle(activeColor, radius = ringRadius.toPx(), style = Stroke(2.dp.toPx()))
-            }
-        },
-        track = { slider ->
-            Canvas(Modifier.fillMaxWidth().height(32.dp).testTag("playback-progress-track")) {
-                val fraction = slider.value.coerceIn(0f, 1f)
-                val position = size.width * fraction
-                val strokeWidth = 4.dp.toPx()
-                val capRadius = strokeWidth / 2f
-                // Include both strokes' outer edges to leave a real 4 dp gap.
-                val clearance = ringRadius.toPx() + 1.dp.toPx() + 4.dp.toPx() + capRadius
-                val playedEnd = position - clearance
-                val remainingStart = position + clearance
-                val baseline = size.height / 2f
-                // Slider mirrors touch/keyboard input in RTL; mirror the drawing too.
-                scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
-                    if (playedEnd > capRadius) {
-                        drawLine(activeColor, Offset(capRadius, baseline),
-                            Offset(playedEnd, baseline), strokeWidth, StrokeCap.Round)
-                        // State reads stay in the draw pass, avoiding recomposition
-                        // on each frame. Reuse the paths and bound work on wide screens.
-                        val waveAmplitude = amplitude.value * 10.dp.toPx()
-                        val turn = phase.value
-                        if (waveAmplitude > 0f) {
-                            val width = playedEnd - capRadius
-                            val steps = ceil(width / 2.dp.toPx()).toInt().coerceIn(1, 240)
-                            val wavelength = 64.dp.toPx()
-                            paths.forEachIndexed { layer, path ->
-                                path.rewind()
-                                for (step in 0..steps) {
-                                    val t = step.toFloat() / steps
-                                    val x = capRadius + width * t
-                                    val taper = sin(PI * t).toFloat()
-                                    val angle = (x / wavelength * (1f + layer * 0.12f)) *
-                                        ProgressWavePeriod - turn + layer * 2.1f
-                                    val y = baseline + sin(angle) * waveAmplitude *
-                                        (1f - layer * 0.2f) * taper * taper
-                                    if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                                }
-                                drawPath(
-                                    path,
-                                    activeColor,
-                                    alpha = 0.7f - layer * 0.2f,
-                                    style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round),
-                                )
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(32.dp).testTag("playback-progress-track")) {
+            val fraction = displayedProgress
+            val position = size.width * fraction
+            val strokeWidth = 6.dp.toPx()
+            val capRadius = strokeWidth / 2f
+            // Include both strokes' outer edges to leave a real 4 dp gap.
+            val clearance = ringRadius.toPx() + 1.dp.toPx() + 4.dp.toPx() + capRadius
+            val playedEnd = position - clearance
+            val remainingStart = position + clearance
+            val baseline = size.height / 2f
+            // Mirror drawing and touch coordinates together in RTL.
+            scale(if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, 1f) {
+                if (playedEnd > capRadius) {
+                    drawLine(activeColor, Offset(capRadius, baseline),
+                        Offset(playedEnd, baseline), strokeWidth, StrokeCap.Round)
+                    // State reads stay in the draw pass, avoiding recomposition
+                    // on each frame. Reuse the paths and bound work on wide screens.
+                    val waveAmplitude = amplitude.value * 10.dp.toPx()
+                    val turn = phase.value
+                    if (waveAmplitude > 0f) {
+                        val width = playedEnd - capRadius
+                        val steps = ceil(width / 2.dp.toPx()).toInt().coerceIn(1, 240)
+                        val wavelength = 64.dp.toPx()
+                        paths.forEachIndexed { layer, path ->
+                            path.rewind()
+                            for (step in 0..steps) {
+                                val t = step.toFloat() / steps
+                                val x = capRadius + width * t
+                                val taper = sin(PI * t).toFloat()
+                                val angle = (x / wavelength * (1f + layer * 0.12f)) *
+                                    ProgressWavePeriod - turn + layer * 2.1f
+                                val y = baseline + sin(angle) * waveAmplitude *
+                                    (1f - layer * 0.2f) * taper * taper
+                                if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
                             }
+                            drawPath(
+                                path,
+                                activeColor,
+                                alpha = 0.7f - layer * 0.2f,
+                                style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round),
+                            )
                         }
                     }
-                    if (remainingStart < size.width - capRadius) {
-                        drawLine(inactiveColor, Offset(remainingStart, baseline),
-                            Offset(size.width - capRadius, baseline), strokeWidth, StrokeCap.Round)
-                    }
+                }
+                if (remainingStart < size.width - capRadius) {
+                    drawLine(inactiveColor, Offset(remainingStart, baseline),
+                        Offset(size.width - capRadius, baseline), strokeWidth, StrokeCap.Round)
                 }
             }
-        },
-    )
+        }
+        Canvas(Modifier.align(Alignment.CenterStart).offset {
+            // offset is relative to start, so Compose also mirrors the thumb in RTL.
+            IntOffset((trackWidth * displayedProgress).toInt() - 16.dp.roundToPx(), 0)
+        }.size(32.dp).testTag("playback-progress-thumb")) {
+            drawCircle(activeColor, radius = ringRadius.toPx(), style = Stroke(2.dp.toPx()))
+        }
+    }
 }
