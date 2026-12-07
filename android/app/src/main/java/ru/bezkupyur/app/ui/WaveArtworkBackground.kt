@@ -91,7 +91,7 @@ internal fun WaveArtworkCard(
     val surface = CardDark
     Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         if (expanded) WaveArtworkBackground(artworkColor, isPlaying, Modifier.matchParentSize())
-        Surface(shape = shape, color = Color.Transparent,
+        Surface(shape = shape, color = Color.Transparent, contentColor = Ink,
             border = if (expanded) null else BorderStroke(1.dp, Hairline),
             modifier = Modifier.fillMaxWidth().testTag("wave-card")) {
             Box(Modifier.drawWithCache {
