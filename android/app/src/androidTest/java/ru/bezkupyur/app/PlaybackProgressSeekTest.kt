@@ -29,6 +29,21 @@ import ru.bezkupyur.app.ui.PlaybackState
 class PlaybackProgressSeekTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun bufferingKeepsKnownDurationSeekable() {
+        val seeks = mutableListOf<Float>()
+        compose.setContent {
+            MusicTheme {
+                PlaybackProgress(0.2f, 100_000L, PlaybackState.Buffering, { seeks.add(it) })
+            }
+        }
+        val timeline = compose.onNodeWithContentDescription("Позиция воспроизведения")
+        timeline.performTouchInput { click(Offset(width * 0.75f, centerY)) }
+        compose.runOnIdle {
+            assertEquals(1, seeks.size)
+            assertEquals(0.75f, seeks.single(), 0.06f)
+        }
+    }
+
     @Test fun tapDragPreviewAndDisabledSeekingAtNarrowWidth() {
         val direction = mutableStateOf(LayoutDirection.Ltr)
         val duration = mutableLongStateOf(100_000L)
@@ -58,6 +73,7 @@ class PlaybackProgressSeekTest {
             compose.runOnIdle {
                 assertTrue(seeks.isNotEmpty())
                 assertEquals(if (layout == LayoutDirection.Ltr) 0.75f else 0.25f, seeks.last(), 0.06f)
+                seeks.clear()
             }
             timeline.performTouchInput {
                 down(Offset(width * 0.5f, centerY))
@@ -65,29 +81,46 @@ class PlaybackProgressSeekTest {
             }
             val preview = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
             assertEquals(if (layout == LayoutDirection.Ltr) 0.9f else 0.1f, preview, 0.06f)
+            compose.runOnIdle { assertTrue("Drag must defer seek until release", seeks.isEmpty()) }
             compose.runOnIdle { progress.value = 0.4f }
             assertEquals(preview, timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current, 0.001f)
-            // Vertical drift must not transfer the gesture to a scrolling/swiping parent.
+            // Vertical drift after horizontal capture stays in the scrub gesture.
             timeline.performTouchInput {
                 moveTo(Offset(width * 0.65f, centerY + height * 0.4f))
             }
             val continuedPreview = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
             assertEquals(if (layout == LayoutDirection.Ltr) 0.65f else 0.35f, continuedPreview, 0.06f)
             compose.runOnIdle {
-                assertEquals(continuedPreview, seeks.last(), 0.001f)
+                assertTrue("Drag must not seek before release", seeks.isEmpty())
             }
             compose.runOnIdle {
                 assertEquals(continuedPreview, previews.last()!!, 0.001f)
                 assertEquals(0, parentDrags)
             }
             timeline.performTouchInput { up() }
-            compose.runOnIdle { assertEquals(null, previews.last()) }
+            compose.runOnIdle {
+                assertEquals(null, previews.last())
+                assertEquals(1, seeks.size)
+                assertEquals(continuedPreview, seeks.single(), 0.001f)
+            }
             compose.runOnIdle { assertTrue(seeks.all { it.isFinite() && it in 0f..1f }) }
             val restored = timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
             assertEquals(0.4f, restored, 0.001f)
         }
+        seeks.clear()
+        timeline.performTouchInput {
+            swipe(center, Offset(center.x, center.y + height * 0.6f))
+        }
+        compose.runOnIdle {
+            assertTrue("Vertical movement must remain available to the parent", parentDrags > 0)
+            assertTrue("Vertical movement must not seek", seeks.isEmpty())
+        }
+        seeks.clear()
         timeline.performTouchInput { down(center); moveTo(Offset(width * 0.8f, centerY)); cancel() }
-        compose.runOnIdle { assertEquals(null, previews.last()) }
+        compose.runOnIdle {
+            assertEquals(null, previews.last())
+            assertTrue("Cancelled drag must not seek", seeks.isEmpty())
+        }
         for (unknownDuration in listOf(0L, -1L)) {
             compose.runOnIdle { duration.longValue = unknownDuration; seeks.clear() }
             timeline.performTouchInput {

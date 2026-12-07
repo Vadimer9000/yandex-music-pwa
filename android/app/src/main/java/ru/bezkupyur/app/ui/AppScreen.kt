@@ -1933,7 +1933,9 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                     PlaybackProgress(
                         progress = if (progress.durationMs > 0)
                             (progress.positionMs.toDouble() / progress.durationMs).toFloat() else 0f,
-                        durationMs = if (state.isLoadingTrack) 0L else progress.durationMs,
+                        // Buffering keeps a known-duration timeline seekable. Only an
+                        // unknown duration disables the gesture.
+                        durationMs = progress.durationMs,
                         playbackState = when {
                             state.isLoadingTrack -> PlaybackState.Buffering
                             state.isPlaying -> PlaybackState.Playing
@@ -1941,7 +1943,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                         },
                         onScrubPreview = { scrubPreview = it },
                         onSeek = { fraction ->
-                            if (progress.durationMs > 0 && !state.isLoadingTrack) {
+                            if (progress.durationMs > 0) {
                                 vm.seekTo((fraction.toDouble() * progress.durationMs).toLong()
                                     .coerceIn(0L, progress.durationMs))
                             }

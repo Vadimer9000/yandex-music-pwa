@@ -5,40 +5,41 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -63,10 +64,10 @@ enum class PlaybackState {
  *
  * [progress] is always a fraction from 0f to 1f. [durationMs] is used to
  * determine whether seeking is available. Unknown or nonpositive durations
- * disable seeking. [onSeek] receives a normalized fraction on every user change;
- * the caller owns the progress and updates it after handling the callback.
- * While seeking, a local preview follows the finger immediately; releasing the
- * pointer returns control to [progress]. Taps and drags use the same callback.
+ * disable seeking. [onSeek] receives the final normalized fraction after a tap
+ * or completed drag; a cancelled drag does not seek. [onScrubPreview] follows
+ * the finger while dragging and is cleared on release or cancellation. The
+ * caller owns the progress and updates it after handling the callback.
  * Playback state does not prevent seeking while paused or buffering.
  *
  * The Canvas track leaves a 4 dp gap around the transparent ring thumb. Pressing
@@ -88,8 +89,9 @@ fun PlaybackProgress(
     var isDragging by remember(durationMs) { mutableStateOf(false) }
     var dragProgress by remember(durationMs) { mutableStateOf(0f) }
     val displayedProgress = if (isDragging) dragProgress else normalizedProgress
-    val seek by rememberUpdatedState(onSeek)
-    val preview by rememberUpdatedState(onScrubPreview)
+    val seek = rememberUpdatedState(onSeek)
+    val preview = rememberUpdatedState(onScrubPreview)
+    val currentProgress = rememberUpdatedState(normalizedProgress)
     val direction = LocalLayoutDirection.current
     val ringRadius = if (enabled && isDragging) 11.dp else 9.dp
     // Read theme colours during composition, outside Canvas draw lambdas.
@@ -122,28 +124,63 @@ fun PlaybackProgress(
             .pointerInput(enabled, durationMs, direction) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                    fun update(x: Float) {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    if (down.isConsumed) return@awaitEachGesture
+
+                    fun fractionAt(x: Float): Float {
                         val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        dragProgress = if (direction == LayoutDirection.Rtl) 1f - fraction else fraction
-                        preview(dragProgress)
-                        seek(dragProgress)
+                        return if (direction == LayoutDirection.Rtl) 1f - fraction else fraction
                     }
+
+                    var dragging = false
+                    var completed = false
+                    var lastX = down.position.x
+                    dragProgress = currentProgress.value
                     isDragging = true
-                    down.consume()
                     try {
-                        update(down.position.x)
-                        do {
+                        while (true) {
                             val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            change.consume()
-                            update(change.position.x)
-                        } while (change.pressed)
+                            lastX = change.position.x
+                            val movement = change.position - down.position
+                            val horizontal = kotlin.math.abs(movement.x)
+                            val vertical = kotlin.math.abs(movement.y)
+                            if (!dragging) {
+                                if (change.isConsumed) break
+                                when {
+                                    horizontal > viewConfiguration.touchSlop && horizontal >= vertical -> {
+                                        dragging = true
+                                        dragProgress = fractionAt(change.position.x)
+                                        preview.value(dragProgress)
+                                        change.consume()
+                                    }
+                                    vertical > viewConfiguration.touchSlop && vertical > horizontal -> break
+                                    !change.pressed -> {
+                                        completed = event.type == PointerEventType.Release
+                                        break
+                                    }
+                                }
+                            } else if (change.pressed) {
+                                dragProgress = fractionAt(change.position.x)
+                                preview.value(dragProgress)
+                                change.consume()
+                            } else {
+                                dragProgress = fractionAt(change.position.x)
+                                completed = event.type == PointerEventType.Release
+                                change.consume()
+                                break
+                            }
+                        }
+                        if (completed) {
+                            val target = if (dragging) dragProgress else fractionAt(lastX)
+                            seek.value(target)
+                        }
                     } finally {
-                        // Commit before releasing the local preview, including cancellation.
-                        seek(dragProgress)
                         isDragging = false
-                        preview(null)
+                        preview.value(null)
                     }
                 }
             }
@@ -153,7 +190,7 @@ fun PlaybackProgress(
                 if (!enabled) disabled()
                 setProgress { value ->
                     if (enabled && value.isFinite()) {
-                        seek(value.coerceIn(0f, 1f))
+                        seek.value(value.coerceIn(0f, 1f))
                         true
                     } else false
                 }
