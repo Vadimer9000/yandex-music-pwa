@@ -207,6 +207,7 @@ class WaveRefreshTest {
         response = batch(6, 7).setBodyDelay(150, TimeUnit.MILLISECONDS)
         refresh()
         vm.updateSettings(vm.state.value.settings.copy(offlineMode = true))
+        assertFalse("Offline mode must clear loading before cancellation completes", vm.state.value.isLoadingWave)
         pump()
         assertFalse(vm.state.value.isLoadingWave)
         assertEquals(listOf("1", "2", "3", "4", "5"), vm.state.value.waveTracks.map { it.id })

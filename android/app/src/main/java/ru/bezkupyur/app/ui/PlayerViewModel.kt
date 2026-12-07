@@ -448,7 +448,10 @@ class PlayerViewModel @JvmOverloads constructor(
             playbackJob?.cancel()
             downloadJobs.toList().forEach { it.cancel() }
             downloadJobs.clear()
-            _state.update { it.copy(downloadingIds = emptySet(), searchLoadingSections = emptySet(), isLoadingList = false) }
+            // Cancellation can wait for a blocking network call on Dispatchers.IO to finish.
+            // Offline mode must clear the wave spinner immediately, before that job's finally runs.
+            _state.update { it.copy(downloadingIds = emptySet(), searchLoadingSections = emptySet(),
+                isLoadingList = false, isLoadingWave = false) }
             val current = _state.value
             val resumeId = current.currentTrack?.id
             val resumePositionMs = _progress.value.positionMs
