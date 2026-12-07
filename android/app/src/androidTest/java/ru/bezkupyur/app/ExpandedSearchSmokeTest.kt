@@ -49,6 +49,28 @@ class ExpandedSearchSmokeTest {
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    @Test fun clearSearchCancelsPendingQueryAndAllowsSearchingAgainAtNarrowWidth() {
+        render { it.copy(activeTab = AppTab.SEARCH) }
+        compose.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasSetTextAction()).performTextInput("старый запрос")
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Очистить поиск").assertIsDisplayed().performClick()
+        compose.mainClock.autoAdvance = true
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.EditableText,
+            androidx.compose.ui.text.AnnotatedString("")))
+        compose.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
+        compose.onNodeWithTag("search-tab-0").assertDoesNotExist()
+        compose.onNodeWithText("Каталог «Без купюр»").assertIsDisplayed()
+        compose.onNode(hasSetTextAction()).performTextInput("новый запрос")
+        compose.onNodeWithContentDescription("Очистить поиск").assertIsDisplayed()
+        compose.onNodeWithTag("search-tab-0").assertExists()
+        compose.onNode(hasSetTextAction()).performTextReplacement("   ")
+        compose.onNodeWithContentDescription("Очистить поиск").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
+    }
+
     @Test fun missingTrackIdsShowDisabledNavigationAtNarrowWidth() {
         val track = Track("legacy", "Сохранённый трек", "Неизвестный исполнитель")
         render { MainUiState(activeTab = AppTab.SEARCH, searchQuery = "query", searchResults = listOf(track)) }

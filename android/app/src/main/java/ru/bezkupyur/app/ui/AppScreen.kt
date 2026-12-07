@@ -564,6 +564,15 @@ private fun Search(state: MainUiState, vm: PlayerViewModel, catalog: Boolean) {
                 modifier = Modifier.weight(1f),
                 placeholder = { Text(if (catalog) "Искать по названию или артисту" else "Трек, исполнитель или ссылка", style = MaterialTheme.typography.bodyMedium) },
                 leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, shape = RoundedCornerShape(12.dp),
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = {
+                            if (catalog) vm.filterCatalog("") else vm.search("")
+                        }) {
+                            Icon(Icons.Default.Close, "Очистить поиск")
+                        }
+                    }
+                },
                 colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = CardDark, focusedContainerColor = CardDark,
                     unfocusedBorderColor = Hairline, focusedBorderColor = Muted))
             if (!catalog) IconButton(onClick = {
