@@ -89,6 +89,7 @@ internal fun WaveArtworkCard(
 ) {
     val shape = RoundedCornerShape(if (expanded) 28.dp else 20.dp)
     val surface = CardDark
+    val safeArtworkTint = artworkTintForSurface(artworkColor.value, surface)
     val borderTint = Ink
     Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         if (expanded) WaveArtworkBackground(artworkColor, isPlaying, Modifier.matchParentSize())
@@ -96,7 +97,7 @@ internal fun WaveArtworkCard(
             border = if (expanded) null else BorderStroke(1.dp, Hairline),
             modifier = Modifier.fillMaxWidth().testTag("wave-card")) {
             Box(Modifier.drawWithCache {
-                val tint = artworkColor.value
+                val tint = safeArtworkTint
                 val fill = Brush.verticalGradient(listOf(
                     lerp(surface, tint, 0.38f), lerp(surface, tint, 0.16f), surface))
                 val border = Brush.linearGradient(listOf(borderTint.copy(alpha = 0.48f),

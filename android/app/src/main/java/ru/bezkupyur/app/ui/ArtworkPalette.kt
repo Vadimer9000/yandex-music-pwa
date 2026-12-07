@@ -34,6 +34,10 @@ internal fun contrastSafeArtworkColor(color: Color, dark: Boolean): Color {
     return result
 }
 
+/** Keep decorative artwork tint within a range that preserves themed foreground contrast. */
+internal fun artworkTintForSurface(color: Color, surface: Color): Color =
+    contrastSafeArtworkColor(color, surface.luminance() < 0.5f)
+
 /** Quantized dominant color, sampled at 32px so full-resolution art never blocks the UI. */
 internal fun dominantArtworkColor(bitmap: Bitmap): Int {
     val sample = Bitmap.createScaledBitmap(bitmap, 32, 32, true)

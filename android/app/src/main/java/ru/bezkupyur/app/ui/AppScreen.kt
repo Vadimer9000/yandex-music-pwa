@@ -227,11 +227,12 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
         state.activeTab == AppTab.MY -> rememberArtworkColor(state.selectedPlaylist?.coverUrl)
         else -> artworkColor.value
     }
+    val safeHeaderTint = artworkTintForSurface(headerTint, backgroundColor)
     val atmosphereHeight = with(LocalDensity.current) { 360.dp.toPx() }
     Box(Modifier.fillMaxSize().background(backgroundColor).drawBehind {
         if (!settingsOpen) {
             drawRect(Brush.verticalGradient(
-                listOf(headerTint.copy(alpha = 0.19f), Color.Transparent),
+                listOf(safeHeaderTint.copy(alpha = 0.19f), Color.Transparent),
                 endY = atmosphereHeight))
         }
     }) {
@@ -261,6 +262,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад к медиатеке")
                 }
                 Text(if (settingsOpen) "Настройки" else if (state.selectedAlbum != null) "Альбом" else if (state.selectedArtist != null) { if (artistTracksOpen) "Все треки" else "Артист" } else state.activeTab.title, style = MaterialTheme.typography.headlineLarge,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).testTag("screen-title").semantics { heading() })
                 if (!settingsOpen && (state.activeTab == AppTab.UNCENSORED ||
                         (state.activeTab == AppTab.WAVE && state.account == null))) IconButton(onClick = vm::refreshCatalog, enabled = !state.isRefreshingCatalog) {
@@ -1271,7 +1273,7 @@ private fun AlbumScreen(state: MainUiState, vm: PlayerViewModel) {
 @Composable
 private fun SearchErrorRow(message: String, retry: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Не удалось загрузить раздел: $message", Modifier.weight(1f), color = Muted,
+        Text("Не удалось загрузить раздел: $message", Modifier.weight(1f), color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = retry) { Text("Повторить") }
     }
@@ -1735,9 +1737,10 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                 onUp = onOpen)
             .clickable(onClick = onOpen)) {
         val surfaceColor = CardDark
+        val safeArtworkTint = artworkTintForSurface(artworkColor.value, surfaceColor)
         Box(Modifier.clip(RoundedCornerShape(16.dp)).drawBehind {
             drawRect(Brush.horizontalGradient(
-                listOf(lerp(surfaceColor, artworkColor.value, 0.18f), surfaceColor)))
+                listOf(lerp(surfaceColor, safeArtworkTint, 0.18f), surfaceColor)))
         }) {
             Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(targetState = track.coverUrl, modifier = Modifier.size(44.dp),
