@@ -421,24 +421,22 @@ class ExpandedSearchSmokeTest {
         renderPlayer(artists = playerArtists.take(1))
         compose.onNodeWithContentDescription("Настройки").performClick()
         openPlayer()
-        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
+        compose.onNodeWithTag("player-artist:yandex:7").performScrollTo().performClick()
         assertPlayerNavigationClosed()
         compose.onNodeWithTag("screen-title").assertTextEquals("Артист")
         compose.onNodeWithTag("artist-screen").assertExists()
     }
 
-    @Test fun playerArtistPickerCanCancelAndSelectSecondArtist() {
+    @Test fun playerArtistsAreSeparateButtonsAndSecondArtistOpensAtNarrowWidth() {
         renderPlayer()
         openPlayer()
-        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
-        compose.onNodeWithText("Отмена").performClick()
-        compose.onNodeWithTag("full-player").assertExists()
-        compose.onNodeWithTag("artist-screen").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Закрыть плеер").performClick()
-        compose.onNodeWithTag("full-player").assertDoesNotExist()
-        openPlayer()
+        compose.onNodeWithTag("player-artist:yandex:7").performScrollTo()
+            .assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp).assertTextEquals(playerArtists[0].name)
+        compose.onNodeWithTag("player-artist:yandex:8").performScrollTo()
+            .assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp).assertTextEquals(playerArtists[1].name)
         compose.onNodeWithText("Выберите исполнителя").assertDoesNotExist()
-        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Закрыть плеер").performClick()
+        openPlayer()
         compose.onNodeWithTag("player-artist:yandex:8").performScrollTo().performClick()
         assertPlayerNavigationClosed()
         compose.onNodeWithTag("artist-screen").assertExists()
@@ -451,7 +449,6 @@ class ExpandedSearchSmokeTest {
         render { live -> live.copy(activeTab = AppTab.SEARCH, searchQuery = "сохранённый запрос",
             currentTrack = track, currentQueue = listOf(track), currentIndex = 0) }
         openPlayer()
-        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
         compose.onNodeWithTag("player-artist:yandex:8").performScrollTo().performClick()
         assertPlayerNavigationClosed()
         compose.onNodeWithTag("artist-screen").assertExists()
@@ -487,7 +484,7 @@ class ExpandedSearchSmokeTest {
         assertPlayerNavigationClosed()
         compose.onNodeWithTag("artist-tracks-screen").assertDoesNotExist()
         compose.onNodeWithTag("artist-screen").assertExists()
-        // Reopening must not restore the action sheet or the artist picker.
+        // Reopening must not restore the action sheet.
         openPlayer()
         compose.onNodeWithText("Исполнитель: ${playerArtists[1].name}").assertDoesNotExist()
         compose.onNodeWithText("Выберите исполнителя").assertDoesNotExist()
@@ -508,7 +505,7 @@ class ExpandedSearchSmokeTest {
             ArtistRef(id = "null", name = "Без ID"),
             playerArtists.first(), playerArtists.first()))
         openPlayer()
-        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
+        compose.onNodeWithTag("player-artist:yandex:7").performScrollTo().performClick()
         assertPlayerNavigationClosed()
         compose.onNodeWithTag("artist-screen").assertExists()
         compose.onNodeWithText(playerArtists.first().name).assertExists()
@@ -519,7 +516,9 @@ class ExpandedSearchSmokeTest {
             ArtistRef(id = "null", name = "Без ID"),
             ArtistRef(source = "other", id = "7", name = "Другой источник")))
         openPlayer()
-        compose.onNodeWithTag("player-artists").assertIsNotEnabled()
+        compose.onNodeWithTag("player-artists").onChildren().assertCountEquals(1)
+        compose.onNodeWithTag("player-artists").onChildren()[0].assertIsNotEnabled()
+        compose.onNodeWithTag("player-artist:yandex:7").assertDoesNotExist()
         compose.onNodeWithContentDescription("Действия с треком").performScrollTo().performClick()
         compose.onNodeWithText("Перейти к исполнителю").assertIsNotEnabled()
     }
@@ -527,7 +526,9 @@ class ExpandedSearchSmokeTest {
     @Test fun playerWithoutReferencesKeepsNavigationDisabled() {
         renderPlayer(artists = emptyList(), albums = emptyList())
         openPlayer()
-        compose.onNodeWithTag("player-artists").assertIsNotEnabled()
+        compose.onNodeWithTag("player-artists").onChildren().assertCountEquals(1)
+        compose.onNodeWithTag("player-artists").onChildren()[0].assertIsNotEnabled()
+        compose.onNodeWithTag("player-artist:yandex:7").assertDoesNotExist()
         compose.onNodeWithTag("player-album").assertDoesNotExist()
         compose.onNodeWithContentDescription("Действия с треком").performScrollTo().performClick()
         compose.onNodeWithText("Перейти к исполнителю").assertIsNotEnabled()
