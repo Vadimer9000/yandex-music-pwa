@@ -626,6 +626,64 @@ class StabilityTest {
         expected.forEach { (number, word) -> assertEquals("$number $word", ru.bezkupyur.app.ui.trackCount(number)) }
     }
 
+    @Test fun artistNavigationRejectsInvalidIdsAndDeduplicatesWithoutSplittingNames() {
+        val artist = ArtistRef(id = "7", name = "Artist, with comma")
+        val track = Track("12", "Song", "Artist, with comma", artistRefs = listOf(
+            ArtistRef(id = "", name = "Missing"), ArtistRef(id = "null", name = "Null"),
+            ArtistRef(id = "7/other", name = "Invalid"), artist, artist.copy(name = "Duplicate"),
+            ArtistRef(source = "other", id = "8", name = "Unsupported"),
+            ArtistRef(id = "8", name = "Guest")))
+        assertEquals(listOf(artist, ArtistRef(id = "8", name = "Guest")), track.navigationArtists())
+    }
+
+    @Test fun trackMenuRecoversArtistsByOriginalIdAndCachesWithoutChangingPlayback() = runBlocking {
+        SettingsStore(app).settings = AppSettings()
+        AuthStore(app).token = "test-token"
+        val vm = model()
+        val track = Track("local", "Song", "Artist, Guest", originalYandexTrackId = "12")
+        val before = vm.state.value
+        server.enqueue(MockResponse().setBody("""{"result":[{"id":12,"title":"Song",
+            "artists":[{"id":7,"name":"Artist"},{"id":8,"name":"Guest"},{"id":7,"name":"Artist"}]}]}"""))
+        assertEquals(listOf("7", "8"), vm.resolveTrackArtists(track).map { it.id })
+        val request = server.takeRequest(3, TimeUnit.SECONDS)!!
+        assertEquals("/tracks", request.path)
+        assertEquals("track-ids=12", request.body.readUtf8())
+        assertEquals(listOf("7", "8"), vm.resolveTrackArtists(track).map { it.id })
+        assertEquals(1, server.requestCount)
+        assertEquals(before.currentTrack, vm.state.value.currentTrack)
+        assertEquals(before.currentQueue, vm.state.value.currentQueue)
+        assertEquals(before.positionMs, vm.state.value.positionMs)
+        assertEquals(before.isPlaying, vm.state.value.isPlaying)
+    }
+
+    @Test fun missingArtistLookupCanRetryAndNeverUsesADifferentRecording() = runBlocking {
+        SettingsStore(app).settings = AppSettings()
+        AuthStore(app).token = "test-token"
+        val vm = model()
+        val track = Track("12", "Song", "Artist")
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertTrue(vm.resolveTrackArtists(track).isEmpty())
+        server.enqueue(MockResponse().setBody("""{"result":[{"id":13,"title":"Other",
+            "artists":[{"id":9,"name":"Other artist"}]}]}"""))
+        assertTrue(vm.resolveTrackArtists(track).isEmpty())
+        server.enqueue(MockResponse().setBody("""{"result":[{"id":12,"title":"Song",
+            "artists":[{"id":7,"name":"Artist"}]}]}"""))
+        assertEquals("7", vm.resolveTrackArtists(track).single().id)
+    }
+
+    @Test fun missingArtistNavigationDoesNotRequestNetworkOfflineOrWithoutAccount() = runBlocking {
+        SettingsStore(app).settings = AppSettings()
+        val vm = model()
+        val track = Track("12", "Song", "Artist")
+        assertTrue(vm.resolveTrackArtists(track).isEmpty())
+        AuthStore(app).token = "test-token"
+        vm.updateSettings(AppSettings(offlineMode = true))
+        assertTrue(vm.resolveTrackArtists(track).isEmpty())
+        assertEquals(0, server.requestCount)
+        val artist = ArtistRef(id = "7", name = "Artist")
+        assertEquals(listOf(artist), vm.resolveTrackArtists(track.copy(artistRefs = listOf(artist))))
+    }
+
     @Test fun referenceRecoveryMatchesRecordingAndPreservesExistingIds() {
         val original = Track("local", "Song", "Artist", originalYandexTrackId = "12",
             artistRefs = listOf(ArtistRef(id = "7", name = "Artist")))
@@ -633,7 +691,7 @@ class StabilityTest {
             artistRefs = listOf(ArtistRef(id = "8", name = "Guest")),
             albumRefs = listOf(AlbumRef(id = "55", title = "Record")))
         val restored = original.withReferencesFrom(remote)
-        assertEquals(original.artistRefs, restored.artistRefs)
+        assertEquals(original.artistRefs + remote.artistRefs, restored.artistRefs)
         assertEquals(remote.albumRefs, restored.albumRefs)
         assertEquals(original, original.withReferencesFrom(remote.copy(id = "13")))
         val replaced = WaveRotor.preserveOriginal(original, remote.copy(id = "replacement"))

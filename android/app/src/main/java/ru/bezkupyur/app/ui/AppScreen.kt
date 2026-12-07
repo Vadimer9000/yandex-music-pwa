@@ -100,6 +100,7 @@ import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.data.ArtistRef
+import ru.bezkupyur.app.data.navigationArtists
 import ru.bezkupyur.app.data.SearchSection
 import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.AudioQuality
@@ -1456,6 +1457,7 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
     onDismiss: () -> Unit, onDownload: () -> Unit, onSource: () -> Unit,
     onArtist: (ArtistRef) -> Unit, onAlbum: (AlbumRef) -> Unit, onLyrics: () -> Unit) {
     val context = LocalContext.current
+    val artists by trackArtists(track, state, vm)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1470,12 +1472,12 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
                     Icon(icon, null); Spacer(Modifier.width(12.dp)); Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (track.artistRefs.size > 1) {
-                track.artistRefs.forEach { artist ->
+            if (artists.size > 1) {
+                artists.forEach { artist ->
                     action("Исполнитель: ${artist.name}", Icons.Default.Person) { onArtist(artist) }
                 }
             } else action("Перейти к исполнителю", Icons.Default.Person,
-                click = { onArtist(track.artistRefs.first()) }, enabled = track.artistRefs.isNotEmpty())
+                click = { artists.firstOrNull()?.let(onArtist) }, enabled = artists.isNotEmpty())
             action("Перейти к альбому", Icons.Default.Album,
                 click = { onAlbum(track.albumRefs.first()) }, enabled = track.albumRefs.isNotEmpty())
             action(if (state.likedTracks.any { it.id == track.id } || track.isLiked) "Убрать из любимых" else "Добавить в любимые", Icons.Default.Favorite) {
@@ -1663,12 +1665,19 @@ private fun MiniTrackText(track: Track) {
     }
 }
 
+@Composable
+private fun trackArtists(track: Track, state: MainUiState, vm: PlayerViewModel): State<List<ArtistRef>> =
+    key(track, state.settings.offlineMode, state.account, vm) {
+        produceState(track.navigationArtists()) { value = vm.resolveTrackArtists(track) }
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Color>, onClose: () -> Unit,
     onOpenArtist: (ArtistRef) -> Unit, onOpenAlbum: (AlbumRef) -> Unit) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
+    val artists by trackArtists(track, state, vm)
     var scrubbing by remember(track.id) { mutableStateOf(false) }
     var position by remember(track.id) { mutableFloatStateOf(0f) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
@@ -1702,7 +1711,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
         confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
     if (showArtistPicker) AlertDialog(onDismissRequest = { showArtistPicker = false },
         title = { Text("Выберите исполнителя") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { track.artistRefs.forEach { artist ->
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { artists.forEach { artist ->
             TextButton(onClick = { openArtist(artist) }, modifier = Modifier.fillMaxWidth()
                 .testTag("player-artist:${artist.source}:${artist.id}")) {
                 Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1761,8 +1770,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp)
                         .testTag("player-artists")
-                        .clickable(enabled = track.artistRefs.isNotEmpty()) {
-                            if (track.artistRefs.size == 1) openArtist(track.artistRefs.first())
+                        .clickable(enabled = artists.isNotEmpty()) {
+                            if (artists.size == 1) openArtist(artists.first())
                             else showArtistPicker = true
                         }, color = Muted,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)

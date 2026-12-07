@@ -474,6 +474,28 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithTag("album-screen").assertExists()
     }
 
+    @Test fun duplicateAndMissingArtistIdsStillOpenTheOnlyValidArtist() {
+        renderPlayer(artists = listOf(
+            ArtistRef(id = "", name = "Без ID"),
+            ArtistRef(id = "null", name = "Без ID"),
+            playerArtists.first(), playerArtists.first()))
+        openPlayer()
+        compose.onNodeWithTag("player-artists").performScrollTo().performClick()
+        assertPlayerNavigationClosed()
+        compose.onNodeWithTag("artist-screen").assertExists()
+        compose.onNodeWithText(playerArtists.first().name).assertExists()
+    }
+
+    @Test fun unsupportedArtistIdsKeepBothPlayerNavigationActionsDisabled() {
+        renderPlayer(artists = listOf(
+            ArtistRef(id = "null", name = "Без ID"),
+            ArtistRef(source = "other", id = "7", name = "Другой источник")))
+        openPlayer()
+        compose.onNodeWithTag("player-artists").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Действия с треком").performScrollTo().performClick()
+        compose.onNodeWithText("Перейти к исполнителю").assertIsNotEnabled()
+    }
+
     @Test fun playerWithoutReferencesKeepsNavigationDisabled() {
         renderPlayer(artists = emptyList(), albums = emptyList())
         openPlayer()

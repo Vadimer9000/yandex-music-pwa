@@ -44,6 +44,8 @@ import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.data.SearchPage
 import ru.bezkupyur.app.data.SearchSection
 import ru.bezkupyur.app.data.withReferencesFrom
+import ru.bezkupyur.app.data.canOpenArtist
+import ru.bezkupyur.app.data.navigationArtists
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.UncensoredCatalog
 import ru.bezkupyur.app.data.YandexMusicApi
@@ -322,7 +324,7 @@ class PlayerViewModel @JvmOverloads constructor(
             referenceJob?.cancel()
             referenceTrackId = null
         }
-        if (track == null || (track.artistRefs.isNotEmpty() && track.albumRefs.isNotEmpty()) ||
+        if (track == null || (track.navigationArtists().isNotEmpty() && track.albumRefs.isNotEmpty()) ||
             _state.value.settings.offlineMode) return
         val token = authStore.token ?: return
         if (referenceTrackId == id) return
@@ -330,7 +332,8 @@ class PlayerViewModel @JvmOverloads constructor(
         referenceJob = viewModelScope.launch {
             // A failed lookup leaves playback available and navigation disabled.
             cancellableResult {
-                val remote = api.getTracksByIds(token, listOf(canonicalTrackId(track))).firstOrNull()
+                val remote = api.getTracksByIds(token, listOf(canonicalTrackId(track)))
+                    .firstOrNull { canonicalTrackId(it) == canonicalTrackId(track) }
                     ?: return@cancellableResult
                 if (authStore.token != token) return@cancellableResult
                 val restored = track.withReferencesFrom(remote)
@@ -818,6 +821,10 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun openArtist(artist: SearchArtist) {
+        if (!artist.ref.canOpenArtist()) {
+            _state.update { it.copy(statusMessage = "Нет идентификатора исполнителя для перехода") }
+            return
+        }
         closeAlbum()
         artistJob?.cancel()
         artistTracksJob?.cancel()
@@ -1455,12 +1462,34 @@ class PlayerViewModel @JvmOverloads constructor(
         }.getOrNull()
     }
 
+    suspend fun resolveTrackArtists(track: Track): List<ArtistRef> {
+        val known = decorateTrack(track).navigationArtists()
+        if (known.isNotEmpty() || _state.value.settings.offlineMode) return known
+        val token = authStore.token ?: return emptyList()
+        val id = canonicalTrackId(track)
+        if (id.isBlank() || !id.all { it in '0'..'9' }) return emptyList()
+        // Share the current track's in-flight recovery, without touching playback.
+        if (referenceTrackId == id) referenceJob?.join()
+        val recovered = decorateTrack(track).navigationArtists()
+        if (recovered.isNotEmpty()) return recovered
+        return cancellableResult {
+            val remote = api.getTracksByIds(token, listOf(id))
+                .firstOrNull { canonicalTrackId(it) == id } ?: return@cancellableResult emptyList()
+            if (authStore.token != token || _state.value.settings.offlineMode) return@cancellableResult emptyList()
+            val restored = track.withReferencesFrom(remote)
+            recoveredReferences[id] = restored
+            cancellableResult { catalog.updateMetadata(listOf(remote)) }
+            cancellableResult { withContext(Dispatchers.IO) { offlineStore.updateReferences(restored) } }
+            restored.navigationArtists()
+        }.getOrDefault(emptyList())
+    }
+
     private fun decorateTrack(track: Track): Track {
         val known = recoveredReferences[canonicalTrackId(track)]
             ?: _state.value.offlineTracks.firstOrNull { canonicalTrackId(it) == canonicalTrackId(track) }
         val referenced = if (known != null) track.withReferencesFrom(known) else track
         val decorated = durations.enrich(catalog.enrich(referenced))
-        val unc = if (track.originalYandexTrackId != null) WaveRotor.preserveOriginal(track, decorated) else decorated
+        val unc = if (track.originalYandexTrackId != null) WaveRotor.preserveOriginal(referenced, decorated) else decorated
         return unc.copy(
             isLiked = canonicalTrackId(track) in likedIds || track.id in likedIds,
             isDownloaded = track.id in downloadedIds

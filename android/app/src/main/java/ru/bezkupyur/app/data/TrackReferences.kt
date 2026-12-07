@@ -3,11 +3,19 @@ package ru.bezkupyur.app.data
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Only supported, concrete IDs may be used for artist navigation; names are not IDs. */
+internal fun ArtistRef.canOpenArtist(): Boolean =
+    source == "yandex" && id.isNotBlank() && id.all { it in '0'..'9' }
+
+internal fun Track.navigationArtists(): List<ArtistRef> = artistRefs
+    .filter { it.canOpenArtist() }
+    .distinctBy { it.source to it.id }
+
 /** Only merge metadata for the same recording, never infer IDs from display names. */
 internal fun Track.withReferencesFrom(other: Track): Track {
     if ((originalYandexTrackId ?: id) != (other.originalYandexTrackId ?: other.id)) return this
     return copy(
-        artistRefs = artistRefs.ifEmpty { other.artistRefs },
+        artistRefs = (artistRefs + other.artistRefs).distinctBy { it.source to it.id },
         albumRefs = albumRefs.ifEmpty { other.albumRefs }
     )
 }
