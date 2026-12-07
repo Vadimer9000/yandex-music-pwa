@@ -306,7 +306,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                     }
                 } else pages.SaveableStateProvider(state.activeTab.name) {
                     when (state.activeTab) {
-                        AppTab.WAVE -> Home(state, vm, artworkColor)
+                        AppTab.WAVE -> Home(state, vm, artworkColor, backgroundVisible = !fullPlayerMounted)
                         AppTab.SEARCH -> Search(state, vm, catalog = false)
                         AppTab.UNCENSORED -> Search(state, vm, catalog = true)
                         AppTab.MY -> Collection(state, vm)
@@ -492,27 +492,15 @@ private fun formatMegabytes(bytes: Long): String =
     String.format(java.util.Locale.ROOT, "%.1f МБ", bytes.coerceAtLeast(0L) / (1024.0 * 1024.0))
 
 @Composable
-private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Color>) {
+private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Color>, backgroundVisible: Boolean) {
     val tracks = if (state.account != null) state.waveTracks else state.catalogTracks
     val loading = if (state.account != null) state.isLoadingWave else state.isRefreshingCatalog
-    val moodColor = artworkColor.value
     val listHidden = state.account != null && !state.settings.showMyWaveList
     val header: @Composable () -> Unit = {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            val cardShape = RoundedCornerShape(if (listHidden) 28.dp else 20.dp)
-            Surface(shape = cardShape, color = Color.Transparent,
-                border = if (listHidden) BorderStroke(1.dp, Brush.linearGradient(listOf(
-                    Color.White.copy(alpha = 0.48f), moodColor.copy(alpha = 0.18f),
-                    Color.White.copy(alpha = 0.24f)))) else BorderStroke(1.dp, Hairline),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                    .then(if (listHidden) Modifier.drawBehind {
-                        drawCircle(Brush.radialGradient(listOf(moodColor.copy(alpha = 0.24f),
-                            Color.Transparent), radius = size.maxDimension * 0.72f),
-                            radius = size.maxDimension * 0.72f)
-                    } else Modifier)
-                    .testTag("wave-card")) {
-                Column(Modifier.background(Brush.verticalGradient(listOf(
-                    lerp(CardDark, moodColor, 0.38f), lerp(CardDark, moodColor, 0.16f), CardDark)))
+            WaveArtworkCard(artworkColor, expanded = listHidden,
+                isPlaying = state.isPlaying && backgroundVisible) {
+                Column(Modifier.fillMaxWidth()
                     .heightIn(min = if (listHidden) 380.dp else 0.dp)
                     .padding(horizontal = 20.dp, vertical = if (listHidden) 28.dp else 20.dp),
                     verticalArrangement = Arrangement.Center,
@@ -527,7 +515,7 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
                         CoverArt((state.currentTrack ?: tracks.firstOrNull())?.coverUrl, Modifier.size(56.dp), radius = 12)
                     }
                     Spacer(Modifier.height(12.dp))
-                    WaveVisualizer(color = moodColor, background = CardDark, active = state.isPlaying)
+                    ArtworkWaveVisualizer(artworkColor, active = state.isPlaying)
                     if (state.account != null) {
                         Text(state.waveStation.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (state.waveStation.id != "user:onyourwave") TextButton(onClick = { vm.startWave() }) { Text("Вернуться к Моей волне") }
@@ -1628,6 +1616,11 @@ private fun MiniEqualizer(modifier: Modifier = Modifier, color: Color) {
             Box(Modifier.width(2.dp).height(height).clip(RoundedCornerShape(2.dp)).background(color))
         }
     }
+}
+
+@Composable
+private fun ArtworkWaveVisualizer(artworkColor: State<Color>, active: Boolean) {
+    WaveVisualizer(color = artworkColor.value, background = CardDark, active = active)
 }
 
 @Composable
