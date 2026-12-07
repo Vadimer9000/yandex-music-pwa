@@ -107,11 +107,17 @@ class NavigationSmokeTest {
             }
         }
         compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex)).performScrollToIndex(1799)
-        val last = compose.onNodeWithText("Запись 1800").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val player = compose.onNodeWithContentDescription("Открыть плеер").fetchSemanticsNode().boundsInRoot
+        val last = compose.onNodeWithText("Запись 1800").assertIsDisplayed().boundsOnUiThread()
+        val player = compose.onNodeWithContentDescription("Открыть плеер").boundsOnUiThread()
         org.junit.Assert.assertTrue("Last track overlaps mini-player", last.bottom <= player.top)
         compose.onAllNodesWithText("3:03").onFirst().assertExists()
         screenshot("catalog-last-row")
+    }
+
+    private fun SemanticsNodeInteraction.boundsOnUiThread(): androidx.compose.ui.geometry.Rect {
+        val node = fetchSemanticsNode()
+        // Bounds may trigger layout; SnapshotStateObserver must stay on the UI thread.
+        return compose.runOnIdle { node.boundsInRoot }
     }
 
     private fun screenshot(name: String) {

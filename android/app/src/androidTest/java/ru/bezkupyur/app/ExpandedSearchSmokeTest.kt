@@ -49,6 +49,12 @@ class ExpandedSearchSmokeTest {
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    private fun SemanticsNodeInteraction.boundsOnUiThread(): androidx.compose.ui.geometry.Rect {
+        val node = fetchSemanticsNode()
+        // Bounds may trigger layout; SnapshotStateObserver must stay on the UI thread.
+        return compose.runOnIdle { node.boundsInRoot }
+    }
+
     @Test fun clearSearchCancelsPendingQueryAndAllowsSearchingAgainAtNarrowWidth() {
         render { it.copy(activeTab = AppTab.SEARCH) }
         compose.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
@@ -57,9 +63,9 @@ class ExpandedSearchSmokeTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithContentDescription("Очистить поиск").assertIsDisplayed().performClick()
         compose.mainClock.autoAdvance = true
-        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(
-            androidx.compose.ui.semantics.SemanticsProperties.EditableText,
-            androidx.compose.ui.text.AnnotatedString("")))
+        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher("Editable text is empty") { node ->
+            node.config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text.isEmpty()
+        })
         compose.onNodeWithContentDescription("Очистить поиск").assertDoesNotExist()
         compose.onNodeWithTag("search-tab-0").assertDoesNotExist()
         compose.onNodeWithText("Каталог «Без купюр»").assertIsDisplayed()
@@ -245,7 +251,7 @@ class ExpandedSearchSmokeTest {
 
         compose.onNodeWithTag("artist-full-tracks").assertDoesNotExist()
         val cardPosition = scrollToArtistNode(hasTestTag("artist-open-tracks"))
-            .fetchSemanticsNode().boundsInRoot
+            .boundsOnUiThread()
         compose.onNodeWithTag("artist-open-tracks").performClick()
         compose.onNodeWithTag("artist-tracks-screen").assertExists()
         compose.onNodeWithTag("artist-screen").assertDoesNotExist()
@@ -266,7 +272,7 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithContentDescription("Назад к артисту").performClick()
         compose.onNodeWithTag("artist-tracks-screen").assertDoesNotExist()
         org.junit.Assert.assertEquals(cardPosition,
-            compose.onNodeWithTag("artist-open-tracks").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+            compose.onNodeWithTag("artist-open-tracks").assertIsDisplayed().boundsOnUiThread())
         scrollToArtistNode(hasText("Свернуть")).assertIsDisplayed()
         scrollToArtistNode(hasTestTag("artist-open-tracks")).performClick()
         scrollToTracksNode(hasTestTag("artist-track-search")).assertTextContains("Нужная")
@@ -291,8 +297,8 @@ class ExpandedSearchSmokeTest {
         compose.onNodeWithTag("artist-open-tracks").performClick()
         fun assertOrder(upper: String, lower: String) {
             compose.onNodeWithTag("artist-tracks-screen").performScrollToNode(hasText(lower))
-            val upperBounds = compose.onNodeWithText(upper).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val lowerBounds = compose.onNodeWithText(lower).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val upperBounds = compose.onNodeWithText(upper).assertIsDisplayed().boundsOnUiThread()
+            val lowerBounds = compose.onNodeWithText(lower).assertIsDisplayed().boundsOnUiThread()
             org.junit.Assert.assertTrue("Incorrect track order", upperBounds.bottom <= lowerBounds.top)
         }
         assertOrder(first.title, second.title)
@@ -524,9 +530,9 @@ class ExpandedSearchSmokeTest {
         }
         compose.onNodeWithTag(if (album) "album-screen" else "artist-tracks-screen")
             .performScrollToNode(hasText("Трек 30"))
-        val last = compose.onNodeWithText("Трек 30").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val last = compose.onNodeWithText("Трек 30").assertIsDisplayed().boundsOnUiThread()
         val player = compose.onNodeWithContentDescription("Открыть плеер").assertIsDisplayed()
-            .fetchSemanticsNode().boundsInRoot
+            .boundsOnUiThread()
         org.junit.Assert.assertTrue("Last track overlaps mini-player", last.bottom <= player.top)
         compose.onNodeWithTag("nav-SEARCH").assertIsDisplayed()
     }
