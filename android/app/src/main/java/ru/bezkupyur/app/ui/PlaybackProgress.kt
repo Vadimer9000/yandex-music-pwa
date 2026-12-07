@@ -1,5 +1,10 @@
 package ru.bezkupyur.app.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -15,12 +20,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -32,6 +39,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.sin
+
+private const val ProgressWavePeriod = (2 * PI).toFloat()
 
 /** Playback state exposed by [PlaybackProgress]. */
 enum class PlaybackState {
@@ -51,6 +66,8 @@ enum class PlaybackState {
  *
  * The Canvas track leaves a 4 dp gap around the transparent ring thumb. Pressing
  * or dragging enlarges the ring without changing the component's layout bounds.
+ * Three waves taper to the played segment's edges. Playing moves the waves;
+ * pause and buffering freeze their phase and ease their amplitude down to zero.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +90,26 @@ fun PlaybackProgress(
     // Read theme colours during composition, outside Canvas draw lambdas.
     val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
     val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.24f else 0.12f)
+    val moving = enabled && playbackState == PlaybackState.Playing
+    val amplitude = animateFloatAsState(
+        targetValue = if (moving) 1f else 0f,
+        animationSpec = tween(320),
+        label = "playback-wave-amplitude",
+    )
+    val phase = remember { Animatable(0f) }
+    val paths = remember { Array(3) { Path() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(moving, lifecycle) {
+        if (moving) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Preserve phase on pause; a full turn has the same shape on repeat.
+            // Animatable also respects the system animation duration scale.
+            phase.snapTo(phase.value % ProgressWavePeriod)
+            phase.animateTo(
+                phase.value + ProgressWavePeriod,
+                infiniteRepeatable(tween(3600, easing = LinearEasing)),
+            )
+        }
+    }
     Slider(
         value = normalizedProgress,
         onValueChange = { onSeek(it.coerceIn(0f, 1f)) },
@@ -127,6 +164,34 @@ fun PlaybackProgress(
                     if (playedEnd > capRadius) {
                         drawLine(activeColor, Offset(capRadius, baseline),
                             Offset(playedEnd, baseline), strokeWidth, StrokeCap.Round)
+                        // State reads stay in the draw pass, avoiding recomposition
+                        // on each frame. Reuse the paths and bound work on wide screens.
+                        val waveAmplitude = amplitude.value * 10.dp.toPx()
+                        val turn = phase.value
+                        if (waveAmplitude > 0f) {
+                            val width = playedEnd - capRadius
+                            val steps = ceil(width / 2.dp.toPx()).toInt().coerceIn(1, 240)
+                            val wavelength = 64.dp.toPx()
+                            paths.forEachIndexed { layer, path ->
+                                path.rewind()
+                                for (step in 0..steps) {
+                                    val t = step.toFloat() / steps
+                                    val x = capRadius + width * t
+                                    val taper = sin(PI * t).toFloat()
+                                    val angle = (x / wavelength * (1f + layer * 0.12f)) *
+                                        ProgressWavePeriod - turn + layer * 2.1f
+                                    val y = baseline + sin(angle) * waveAmplitude *
+                                        (1f - layer * 0.2f) * taper * taper
+                                    if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                }
+                                drawPath(
+                                    path,
+                                    activeColor,
+                                    alpha = 0.7f - layer * 0.2f,
+                                    style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round),
+                                )
+                            }
+                        }
                     }
                     if (remainingStart < size.width - capRadius) {
                         drawLine(inactiveColor, Offset(remainingStart, baseline),

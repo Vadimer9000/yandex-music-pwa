@@ -22,7 +22,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +33,40 @@ import ru.bezkupyur.app.ui.PlaybackState
 
 class PlaybackProgressTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun wavesMoveWhilePlayingAndSettleOnPauseAndBuffering() {
+        var playback by mutableStateOf(PlaybackState.Paused)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Color.White)) {
+                Box(Modifier.width(320.dp).background(Color.Black)) {
+                    PlaybackProgress(0.8f, 100_000L, playback, {})
+                }
+            }
+        }
+        val track = compose.onNodeWithTag("playback-progress-track", useUnmergedTree = true)
+        fun pixels(): IntArray = track.captureToImage().let { image ->
+            IntArray(image.width * image.height).also { image.readPixels(it) }
+        }
+        val flat = pixels()
+        compose.mainClock.advanceTimeBy(600)
+        assertArrayEquals("Paused timeline must stay still", flat, pixels())
+        for (restingState in listOf(PlaybackState.Paused, PlaybackState.Buffering)) {
+            compose.runOnIdle { playback = PlaybackState.Playing }
+            compose.mainClock.advanceTimeBy(500)
+            val first = pixels()
+            assertFalse("Playing must raise the waves above the flat track", flat.contentEquals(first))
+            compose.mainClock.advanceTimeBy(600)
+            assertFalse("Playing waves must move", first.contentEquals(pixels()))
+            compose.runOnIdle { playback = restingState }
+            compose.mainClock.advanceTimeBy(64)
+            assertFalse("Waves must settle gradually", flat.contentEquals(pixels()))
+            compose.mainClock.advanceTimeBy(500)
+            assertArrayEquals("Pause and buffering must flatten the waves", flat, pixels())
+            compose.mainClock.advanceTimeBy(600)
+            assertArrayEquals("Resting timeline must stay still", flat, pixels())
+        }
+    }
 
     @Test fun trackHasGapsAndHollowThumbAtNarrowWidthInBothDirections() {
         var progress by mutableFloatStateOf(0.25f)
