@@ -1,5 +1,6 @@
 package ru.bezkupyur.app.data
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -13,6 +14,8 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class YandexMusicApi(
     val client: OkHttpClient = OkHttpClient.Builder()
@@ -27,6 +30,8 @@ class YandexMusicApi(
 
     companion object {
         private const val SIGN_SALT = "XGRlBW9FXlekgbPrRHuSiA"
+        // Protocol signing key used by the lyrics endpoint (not an account credential).
+        private const val LYRICS_SIGN_KEY = "p93jhgh689SBReK6ghtw62"
         const val OAUTH_URL =
             "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
     }
@@ -46,10 +51,11 @@ class YandexMusicApi(
         check(!offlineMode) { "Офлайн-режим включён: сетевой запрос заблокирован" }
     }
 
-    private suspend fun getJson(url: String, token: String?): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun getJson(url: String, token: String?, notFoundAsEmpty: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
         checkNetworkAllowed()
         val req = requestBuilder(url, token).get().build()
         client.newCall(req).readResponse { resp ->
+            if (notFoundAsEmpty && resp.code == 404) return@readResponse JSONObject().put("result", JSONObject.NULL)
             val body = resp.body?.string() ?: throw IllegalStateException("Пустой ответ API")
             if (resp.code == 401 || resp.code == 403) throw AuthenticationExpiredException()
             if (!resp.isSuccessful) {
@@ -76,12 +82,12 @@ class YandexMusicApi(
             }
         }
 
-    private suspend fun getText(url: String, token: String): String = withContext(Dispatchers.IO) {
+    private suspend fun getText(url: String): String = withContext(Dispatchers.IO) {
         checkNetworkAllowed()
-        val request = requestBuilder(url, token).get().build()
+        // downloadUrl is already signed and may point to a separate CDN.
+        val request = requestBuilder(url, null).get().build()
         client.newCall(request).readResponse { response ->
             val body = response.body?.string() ?: throw IllegalStateException("Пустой ответ API")
-            if (response.code == 401 || response.code == 403) throw AuthenticationExpiredException()
             if (!response.isSuccessful) throw IllegalStateException("API ${response.code}: Сервис временно недоступен")
             body
         }
@@ -494,13 +500,30 @@ class YandexMusicApi(
     suspend fun getTrackLyrics(token: String, trackId: String, format: String = "LRC"): TrackLyrics? {
         require(trackId.isNotBlank() && trackId.all(Char::isDigit))
         require(format == "LRC" || format == "TEXT")
-        val result = getJson("$baseUrl/tracks/$trackId/lyrics?format=$format", token).optJSONObject("result")
-            ?: return null
-        val inlineLyrics = result.optString("text").takeIf(String::isNotBlank)
-            ?: result.optString("fullLyrics").takeIf(String::isNotBlank)
-        val text = inlineLyrics ?: result.optString("downloadUrl").takeIf(String::isNotBlank)?.let { getText(it, token) }
-            ?: return null
-        return TrackLyrics(trackId, text, result.optString("format").takeIf(String::isNotBlank) ?: format)
+        val formats = if (format == "LRC") listOf("LRC", "TEXT") else listOf("TEXT")
+        for (requestedFormat in formats) {
+            val timestamp = (System.currentTimeMillis() / 1000).toString()
+            val mac = Mac.getInstance("HmacSHA256").apply {
+                init(SecretKeySpec(LYRICS_SIGN_KEY.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+            }
+            val sign = Base64.encodeToString(mac.doFinal("$trackId$timestamp".toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            val url = "$baseUrl/tracks/$trackId/lyrics".toHttpUrl().newBuilder()
+                .addQueryParameter("format", requestedFormat)
+                .addQueryParameter("timeStamp", timestamp)
+                .addQueryParameter("sign", sign)
+                .build()
+            val response = getJson(url.toString(), token, notFoundAsEmpty = true)
+            check(response.has("result")) { "Некорректный ответ сервиса текстов" }
+            if (response.isNull("result")) continue
+            val result = response.getJSONObject("result")
+            fun stringValue(key: String) = result.opt(key)?.takeIf { it is String }?.toString()?.takeIf(String::isNotBlank)
+            val text = stringValue("text") ?: stringValue("fullLyrics")
+                ?: stringValue("downloadUrl")?.let { getText(it) }
+            if (!text.isNullOrBlank()) {
+                return TrackLyrics(trackId, text, stringValue("format") ?: requestedFormat)
+            }
+        }
+        return null
     }
 
     suspend fun resolveYandexAudioUrl(

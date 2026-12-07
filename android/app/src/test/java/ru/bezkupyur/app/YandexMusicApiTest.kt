@@ -9,12 +9,14 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.bezkupyur.app.data.AlbumRef
+import ru.bezkupyur.app.data.AuthenticationExpiredException
 import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.PlaylistItem
 import ru.bezkupyur.app.data.Track
@@ -22,6 +24,9 @@ import ru.bezkupyur.app.data.YandexMusicApi
 import ru.bezkupyur.app.player.toMediaItem
 import ru.bezkupyur.app.player.toTrack
 import java.net.URLDecoder
+import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -157,8 +162,20 @@ class YandexMusicApiTest {
         val lyrics = api.getTrackLyrics("token", "12")
         assertEquals("[00:01.00]line one", lyrics?.text)
         assertEquals("LRC", lyrics?.format)
-        assertEquals("/tracks/12/lyrics?format=LRC", server.takeRequest().path)
-        assertEquals("/lyrics", server.takeRequest().path)
+        val request = server.takeRequest()
+        val url = request.requestUrl!!
+        assertEquals("/tracks/12/lyrics", url.encodedPath)
+        assertEquals("LRC", url.queryParameter("format"))
+        assertEquals("OAuth token", request.getHeader("Authorization"))
+        val timestamp = url.queryParameter("timeStamp")!!
+        assertTrue(kotlin.math.abs(System.currentTimeMillis() / 1000 - timestamp.toLong()) < 10)
+        val mac = Mac.getInstance("HmacSHA256").apply {
+            init(SecretKeySpec("p93jhgh689SBReK6ghtw62".toByteArray(), "HmacSHA256"))
+        }
+        assertEquals(Base64.getEncoder().encodeToString(mac.doFinal("12$timestamp".toByteArray())), url.queryParameter("sign"))
+        val download = server.takeRequest()
+        assertEquals("/lyrics", download.path)
+        assertNull(download.getHeader("Authorization"))
 
         val nextRevision = api.addTracksToPlaylist(
             "token",
@@ -176,6 +193,62 @@ class YandexMusicApiTest {
         val addedTracks = JSONArray(fields.getValue("tracks"))
         assertEquals("12", addedTracks.getJSONObject(0).getString("id"))
         assertEquals("55", addedTracks.getJSONObject(0).getString("albumId"))
+    }
+
+    @Test fun lyricsFallBackToPlainTextWhenLrcIsMissing() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(MockResponse().setBody("""{"result":{"downloadUrl":"${server.url("/plain")}"}}"""))
+        server.enqueue(MockResponse().setBody("Обычный текст\nВторая строка"))
+
+        val lyrics = api.getTrackLyrics("token", "12")
+
+        assertEquals("TEXT", lyrics?.format)
+        assertEquals("Обычный текст\nВторая строка", lyrics?.text)
+        assertEquals("LRC", server.takeRequest().requestUrl!!.queryParameter("format"))
+        assertEquals("TEXT", server.takeRequest().requestUrl!!.queryParameter("format"))
+        assertEquals("/plain", server.takeRequest().path)
+    }
+
+    @Test fun nullAndBlankLyricsAreAbsenceRatherThanLiteralNull() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"text":null,"fullLyrics":null,"downloadUrl":null}}"""))
+        server.enqueue(MockResponse().setBody("""{"result":{"text":"   "}}"""))
+        assertNull(api.getTrackLyrics("token", "12"))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun explicitTextRequestDoesNotTryLrc() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"fullLyrics":"Plain text"}}"""))
+        assertEquals("Plain text", api.getTrackLyrics("token", "12", "TEXT")?.text)
+        assertEquals("TEXT", server.takeRequest().requestUrl!!.queryParameter("format"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun lyricsErrorsDoNotMasqueradeAsMissingText() = runBlocking {
+        for (response in listOf(
+            MockResponse().setResponseCode(500),
+            MockResponse().setBody("""{"error":{"message":"unavailable"}}""")
+        )) {
+            server.enqueue(response)
+            val error = runCatching { api.getTrackLyrics("token", "12") }.exceptionOrNull()
+            assertTrue(error is IllegalStateException)
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun cdnFailureDoesNotExpireAccountSession() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"downloadUrl":"${server.url("/expired")}"}}"""))
+        server.enqueue(MockResponse().setResponseCode(403))
+        val error = runCatching { api.getTrackLyrics("token", "12") }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertFalse(error is AuthenticationExpiredException)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun lyricsAuthenticationFailureIsNotRetriedAsAnotherFormat() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        val error = runCatching { api.getTrackLyrics("token", "12") }.exceptionOrNull()
+        assertTrue(error is AuthenticationExpiredException)
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun artistRotorUsesQueueContinuation() = runBlocking {

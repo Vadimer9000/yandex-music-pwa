@@ -131,6 +131,7 @@ data class MainUiState(
     val lyricsFormat: String? = null,
     val lyricsLoading: Boolean = false,
     val lyricsError: String? = null,
+    val lyricsUnavailable: String? = null,
     val isLoadingTrack: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -1273,13 +1274,13 @@ class PlayerViewModel @JvmOverloads constructor(
         if (trackId == null) {
             lyricsJob?.cancel()
             _state.update { it.copy(lyricsTrackId = null, lyricsText = null, lyricsFormat = null,
-                lyricsLoading = false, lyricsError = "Для этой записи текст недоступен") }
+                lyricsLoading = false, lyricsError = null, lyricsUnavailable = "Для этой записи текст недоступен") }
             return
         }
         if (token == null) {
             lyricsJob?.cancel()
             _state.update { it.copy(lyricsTrackId = trackId, lyricsText = null, lyricsFormat = null,
-                lyricsLoading = false, lyricsError = if (_state.value.settings.offlineMode)
+                lyricsLoading = false, lyricsError = null, lyricsUnavailable = if (_state.value.settings.offlineMode)
                     "Текст недоступен в офлайн-режиме" else "Войдите в аккаунт, чтобы открыть текст") }
             return
         }
@@ -1287,14 +1288,14 @@ class PlayerViewModel @JvmOverloads constructor(
         if (current.lyricsTrackId == trackId && (current.lyricsLoading || current.lyricsText != null)) return
         lyricsJob?.cancel()
         _state.update { it.copy(lyricsTrackId = trackId, lyricsText = null, lyricsFormat = null,
-            lyricsLoading = true, lyricsError = null) }
+            lyricsLoading = true, lyricsError = null, lyricsUnavailable = null) }
         lyricsJob = viewModelScope.launch {
             cancellableResult { api.getTrackLyrics(token, trackId, format = "LRC") }
                 .onSuccess { lyrics ->
                     _state.update { state ->
                         if (state.lyricsTrackId != trackId) state
                         else if (lyrics == null || lyrics.text.isBlank()) state.copy(
-                            lyricsLoading = false, lyricsError = "Текст для этой записи не найден")
+                            lyricsLoading = false, lyricsUnavailable = "Текст для этой записи не найден")
                         else state.copy(lyricsText = lyrics.text, lyricsFormat = lyrics.format,
                             lyricsLoading = false, lyricsError = null)
                     }
@@ -1303,7 +1304,9 @@ class PlayerViewModel @JvmOverloads constructor(
                     if (error is AuthenticationExpiredException) reportError(error, "Сессия истекла")
                     _state.update { state ->
                         if (state.lyricsTrackId != trackId) state else state.copy(
-                            lyricsLoading = false, lyricsError = "Не удалось загрузить текст")
+                            lyricsLoading = false, lyricsError = if (error is AuthenticationExpiredException)
+                                "Войдите в аккаунт заново, чтобы загрузить текст"
+                            else "Не удалось загрузить текст. Проверьте подключение и попробуйте снова.")
                     }
                 }
         }

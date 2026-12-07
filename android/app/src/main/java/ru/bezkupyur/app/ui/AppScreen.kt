@@ -1377,10 +1377,9 @@ private fun TrackRow(
                 if (source != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source))) }
             }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Источник базы") }
         }, dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
-    if (showLyrics) AlertDialog(onDismissRequest = { showLyrics = false },
-        title = { Text("Текст трека") }, text = { LyricsContent(state) },
-        confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
-    LaunchedEffect(track.id, showLyrics) { if (showLyrics) vm.loadLyrics(track) }
+    if (showLyrics) LyricsDialog(state, track, onRetry = { vm.loadLyrics(track) },
+        onDismiss = { showLyrics = false })
+
     Box(modifier.semantics { selected = current }.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp).clip(rowShape)
         .background(when {
             swipeDirection > 0 -> OfflineGreen.copy(alpha = 0.18f * swipeProgress)
@@ -1444,7 +1443,6 @@ private fun TrackRow(
                     onDownload = { if (onDelete != null) onDelete(track) else if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
                     onSource = { showSource = true }, onArtist = { vm.openArtist(SearchArtist(it)) },
                     onAlbum = { vm.openAlbum(SearchAlbum(it)) }, onLyrics = {
-                        vm.loadLyrics(track)
                         showLyrics = true
                     })
             }
@@ -1717,9 +1715,8 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
     val swipePrevious: (() -> Unit)? = if (state.hasPreviousTrack) vm::swipePreviousTrack else null
     val darkSurface = BgDark.luminance() < 0.5f
     val backgroundColor = BgDark
-    if (showLyrics) AlertDialog(onDismissRequest = { showLyrics = false },
-        title = { Text("Текст трека") }, text = { LyricsContent(state) },
-        confirmButton = { TextButton(onClick = { showLyrics = false }) { Text("Закрыть") } })
+    if (showLyrics) LyricsDialog(state, track, onRetry = { vm.loadLyrics(track) },
+        onDismiss = { showLyrics = false })
     if (showArtistPicker) AlertDialog(onDismissRequest = { showArtistPicker = false },
         title = { Text("Выберите исполнителя") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) { artists.forEach { artist ->
@@ -1800,7 +1797,6 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                         onDownload = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
                         onSource = { showSource = true }, onArtist = openArtist,
                         onAlbum = openAlbum, onLyrics = {
-                            vm.loadLyrics(track)
                             showLyrics = true
                         })
                 }
@@ -1892,7 +1888,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { vm.loadLyrics(track); showLyrics = true }, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = { showLyrics = true }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = Muted)
                 }
                 IconButton(onClick = shareTrack, modifier = Modifier.size(48.dp)) {
@@ -1946,15 +1942,35 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
 }
 
 @Composable
-private fun LyricsContent(state: MainUiState) {
+internal fun LyricsDialog(state: MainUiState, track: Track, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    LaunchedEffect(track.id, track.originalYandexTrackId) { onRetry() }
+    val trackId = (track.originalYandexTrackId ?: track.id).takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+    val pending = state.lyricsTrackId != trackId
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Column {
+            Text("Текст трека")
+            Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+        } },
+        text = { LyricsContent(state, pending, onRetry) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } })
+}
+
+@Composable
+private fun LyricsContent(state: MainUiState, pending: Boolean, onRetry: () -> Unit) {
     when {
-        state.lyricsLoading -> Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) {
+        pending || state.lyricsLoading -> Column(Modifier.fillMaxWidth().padding(vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            Text("Загружаем текст…")
         }
         state.lyricsText != null -> Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             Text(plainLyrics(state.lyricsText), style = MaterialTheme.typography.bodyMedium)
         }
-        else -> Text(state.lyricsError ?: "Текст для этой записи не найден")
+        state.lyricsError != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(state.lyricsError)
+            TextButton(onClick = onRetry) { Text("Повторить") }
+        }
+        else -> Text(state.lyricsUnavailable ?: "Текст для этой записи не найден")
     }
 }
 
