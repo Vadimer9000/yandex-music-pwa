@@ -1733,13 +1733,16 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     var showActions by remember(track.id) { mutableStateOf(false) }
+    var showArtistPicker by remember(track.id) { mutableStateOf(false) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     val openArtist: (ArtistRef) -> Unit = { artist ->
         showActions = false
+        showArtistPicker = false
         onOpenArtist(artist)
     }
     val openAlbum: (AlbumRef) -> Unit = { album ->
         showActions = false
+        showArtistPicker = false
         onOpenAlbum(album)
     }
     val downloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
@@ -1755,6 +1758,20 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
     val backgroundColor = BgDark
     if (showLyrics) LyricsDialog(state, track, onRetry = { vm.loadLyrics(track) },
         onDismiss = { showLyrics = false })
+    if (showArtistPicker) AlertDialog(onDismissRequest = { showArtistPicker = false },
+        title = { Text("Выберите исполнителя") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                artists.forEach { artist ->
+                    TextButton(onClick = { openArtist(artist) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .testTag("player-artist:${artist.source}:${artist.id}")) {
+                        Text(artist.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showArtistPicker = false }) { Text("Отмена") } })
     if (showSource) AlertDialog(onDismissRequest = { showSource = false },
         title = { Text("Источник версии") },
         text = { Text("${track.sourceTag.ifBlank { "Без купюр" }}${track.uncensoredUrls.firstOrNull()?.let { " · ${catalogSourceLabel(it).orEmpty()}" }.orEmpty()}") },
@@ -1805,25 +1822,12 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                 Column(Modifier.weight(1f).padding(top = 4.dp)) {
                     Text(track.title, Modifier.fillMaxWidth(), color = Ink, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("player-artists"),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (artists.isEmpty()) {
-                            Text(track.artists, Modifier.fillMaxWidth().clickable(enabled = false) {},
-                                color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        artists.forEach { artist ->
-                            OutlinedButton(onClick = { openArtist(artist) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .testTag("player-artist:${artist.source}:${artist.id}"),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(artist.name, Modifier.weight(1f), maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.width(8.dp))
-                                Icon(Icons.Default.ChevronRight, contentDescription = null,
-                                    modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
+                    Text(track.artists, Modifier.fillMaxWidth().padding(top = 4.dp)
+                        .testTag("player-artists")
+                        .clickable(enabled = artists.isNotEmpty()) {
+                            if (artists.size == 1) openArtist(artists.first())
+                            else showArtistPicker = true
+                        }, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     track.albumRefs.firstOrNull()?.let { album ->
                         Text(album.title.ifBlank { "Перейти к альбому" },
                             Modifier.fillMaxWidth().padding(top = 4.dp).testTag("player-album")
