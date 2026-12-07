@@ -3,23 +3,31 @@ package ru.bezkupyur.app
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.media3.common.HeartRating
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.ThumbRating
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +73,12 @@ class MediaSessionSmokeTest {
                 matches.get()
             }
         }
+        fun result(command: () -> ListenableFuture<SessionResult>): Int {
+            lateinit var response: ListenableFuture<SessionResult>
+            compose.runOnIdle { response = command() }
+            // Never block the controller/service application looper on a session response.
+            return response.get(5, TimeUnit.SECONDS).resultCode
+        }
         try {
             compose.runOnIdle {
                 controller.setMediaItems(listOf(
@@ -72,12 +86,50 @@ class MediaSessionSmokeTest {
                     Track("456", "Other", "Artist").toMediaItem()))
             }
             awaitLike(true)
+            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+                controller.sendCustomCommand(SessionCommand(PlaybackService.UNLIKE, Bundle.EMPTY), Bundle.EMPTY)
+            })
+            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+                controller.setRating(ThumbRating(false))
+            })
+            assertEquals(SessionResult.RESULT_ERROR_BAD_VALUE, result {
+                controller.setRating(ThumbRating())
+            })
+            assertEquals(SessionResult.RESULT_ERROR_BAD_VALUE, result {
+                controller.setRating(HeartRating(true))
+            })
+            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+                controller.setRating("456", ThumbRating(true))
+            })
+            awaitLike(true)
+            compose.runOnIdle {
+                assertEquals("local", controller.currentMediaItem?.mediaId)
+                assertEquals(2, controller.mediaItemCount)
+            }
             compose.runOnIdle { controller.seekToNextMediaItem() }
+            awaitLike(false)
+            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+                controller.sendCustomCommand(SessionCommand(PlaybackService.LIKE, Bundle.EMPTY), Bundle.EMPTY)
+            })
             awaitLike(false)
             compose.runOnIdle { controller.seekToPreviousMediaItem() }
             awaitLike(true)
             compose.runOnIdle { auth.clear() }
             awaitLike(false)
+            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+                controller.sendCustomCommand(SessionCommand(PlaybackService.LIKE, Bundle.EMPTY), Bundle.EMPTY)
+            })
+            compose.runOnIdle { controller.clearMediaItems() }
+            compose.waitUntil(5_000) {
+                val empty = AtomicBoolean(false)
+                instrumentation.runOnMainSync {
+                    empty.set(controller.customLayout.isEmpty() && controller.currentMediaItem == null)
+                }
+                empty.get()
+            }
+            assertEquals(SessionResult.RESULT_ERROR_INVALID_STATE, result {
+                controller.sendCustomCommand(SessionCommand(PlaybackService.LIKE, Bundle.EMPTY), Bundle.EMPTY)
+            })
         } finally {
             compose.runOnIdle {
                 controller.release()
