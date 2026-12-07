@@ -62,6 +62,8 @@ enum class PlaybackState {
  * determine whether seeking is available. Unknown or nonpositive durations
  * disable seeking. [onSeek] receives a normalized fraction on every user change;
  * the caller owns the progress and updates it after handling the callback.
+ * While seeking, a local preview follows the finger immediately; releasing the
+ * pointer returns control to [progress]. Taps and drags use the same callback.
  * Playback state does not prevent seeking while paused or buffering.
  *
  * The Canvas track leaves a 4 dp gap around the transparent ring thumb. Pressing
@@ -80,6 +82,7 @@ fun PlaybackProgress(
 ) {
     val normalizedProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
     val enabled = durationMs > 0L
+    var seekPreview by remember(durationMs) { mutableStateOf<Float?>(null) }
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val dragged by interactionSource.collectIsDraggedAsState()
@@ -111,8 +114,13 @@ fun PlaybackProgress(
         }
     }
     Slider(
-        value = normalizedProgress,
-        onValueChange = { onSeek(it.coerceIn(0f, 1f)) },
+        value = seekPreview ?: normalizedProgress,
+        onValueChange = { value ->
+            val fraction = value.coerceIn(0f, 1f)
+            seekPreview = fraction
+            onSeek(fraction)
+        },
+        onValueChangeFinished = { seekPreview = null },
         enabled = enabled,
         interactionSource = interactionSource,
         valueRange = 0f..1f,
@@ -127,7 +135,7 @@ fun PlaybackProgress(
                     PlaybackState.Buffering -> "Буферизация"
                 }
             }
-            .pointerInput(enabled) {
+            .pointerInput(enabled, durationMs) {
                 try {
                     awaitEachGesture {
                         awaitFirstDown(
@@ -137,9 +145,11 @@ fun PlaybackProgress(
                         pointerPressed = true
                         waitForUpOrCancellation(pass = PointerEventPass.Initial)
                         pointerPressed = false
+                        seekPreview = null
                     }
                 } finally {
                     pointerPressed = false
+                    seekPreview = null
                 }
             },
         thumb = {
