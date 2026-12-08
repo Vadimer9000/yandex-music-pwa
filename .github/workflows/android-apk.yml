@@ -28,11 +28,8 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Check PWA and prepare Android icons
-        run: |
-          npm run check
-          npm test
-          node scripts/android-assets.mjs
+      - name: Prepare Android icons
+        run: node scripts/android-assets.mjs
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4

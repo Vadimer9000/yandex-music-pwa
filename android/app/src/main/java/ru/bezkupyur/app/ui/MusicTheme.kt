@@ -47,7 +47,7 @@ private val DarkPalette = MusicPalette(
     surfaceContainerHighest = Color(0xFF24242B), divider = Color.White.copy(alpha = 0.06f),
     surfaceBright = Color(0xFF24242B), surfaceDim = Color(0xFF0B0B0E),
     outline = Color(0xFF777784), muted = Color(0xFFA5A5B2), text = Color(0xFFF4F4F7),
-    accent = Color(0xFFF4F4F7), onAccent = Color(0xFF0B0B0E),
+    accent = Color(0xFFE26D44), onAccent = Color(0xFF121213),
     success = Color(0xFF42B883), onSuccess = Color(0xFF062116),
     successContainer = Color(0xFF143D2B), onSuccessContainer = Color(0xFFA6F2C6),
     error = Color(0xFFFFB4AB), onError = Color(0xFF690005)
@@ -59,7 +59,7 @@ private val LightPalette = MusicPalette(
     surfaceContainerHighest = Color(0xFFE9E9ED), divider = Color.Black.copy(alpha = 0.08f),
     surfaceBright = Color(0xFFFFFFFF), surfaceDim = Color(0xFFE9E9ED),
     outline = Color(0xFF5F606A), muted = Color(0xFF686872), text = Color(0xFF17171B),
-    accent = Color(0xFF17171B), onAccent = Color(0xFFFFFFFF),
+    accent = Color(0xFFC24B27), onAccent = Color(0xFFFFFFFF),
     success = Color(0xFF18794E), onSuccess = Color(0xFFFFFFFF),
     successContainer = Color(0xFFC7F3D8), onSuccessContainer = Color(0xFF06492D),
     error = Color(0xFFBA1A1A), onError = Color(0xFFFFFFFF)

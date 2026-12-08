@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.AnimatedContent
@@ -516,7 +518,15 @@ private fun Home(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Co
                             Text(if (state.account == null) "Войдите, чтобы открыть персональную волну" else "Персональная подборка Яндекс Музыки",
                                 color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        CoverArt((state.currentTrack ?: tracks.firstOrNull())?.coverUrl, Modifier.size(56.dp), radius = 12)
+                        val heroTrack = state.currentTrack ?: tracks.firstOrNull()
+                        CoverArt(
+                            heroTrack?.coverUrl,
+                            Modifier.size(56.dp),
+                            radius = 12,
+                            title = heroTrack?.title.orEmpty(),
+                            artists = heroTrack?.artists.orEmpty(),
+                            id = heroTrack?.id.orEmpty()
+                        )
                     }
                     Spacer(Modifier.height(12.dp))
                     ArtworkWaveVisualizer(artworkColor, active = state.isPlaying)
@@ -1494,13 +1504,21 @@ private fun TrackRow(
                     if (offset != 0f) swipeDirection = if (offset < 0f) -1 else 1
                 })
             .clip(rowShape).background(if (current) CardDark else Color.Transparent)
+            .then(if (current) Modifier.border(1.dp, Accent.copy(alpha = 0.28f), rowShape) else Modifier)
             .clickable(onClick = onPlay).padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (trackNumber != null) Text(trackNumber.toString(),
                 modifier = Modifier.width(32.dp).testTag("track-number"),
                 color = if (current) Accent else Muted, maxLines = 1,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
-            else CoverArt(track.coverUrl, Modifier.size(if (featured) 60.dp else 48.dp), radius = if (featured) 12 else 8)
+            else CoverArt(
+                track.coverUrl,
+                Modifier.size(if (featured) 60.dp else 48.dp),
+                radius = if (featured) 12 else 8,
+                title = track.title,
+                artists = track.artists,
+                id = track.id
+            )
             Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(track.title, color = if (current) Accent else Ink,
                     style = if (featured) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
@@ -1732,7 +1750,9 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
             Row(Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(targetState = track.coverUrl, modifier = Modifier.size(44.dp),
                     transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
-                    label = "mini-cover") { url -> CoverArt(url, Modifier.fillMaxSize()) }
+                    label = "mini-cover") { url ->
+                    CoverArt(url, Modifier.fillMaxSize(), title = track.title, artists = track.artists, id = track.id)
+                }
                 Column(Modifier.weight(1f).padding(start = 8.dp, end = 4.dp).widthIn(min = 0.dp)) {
                     AnimatedContent(targetState = track, transitionSpec = {
                         (fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 5 }) togetherWith
@@ -1874,7 +1894,11 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                         (fadeIn(tween(280)) + scaleIn(tween(280), initialScale = 0.97f)) togetherWith
                             fadeOut(tween(180))
                     }, label = "player-cover") { url ->
-                        CoverArt(url, Modifier.fillMaxSize(), radius = 20)
+                        if (url.isNullOrBlank()) {
+                            FullPlayerVinylDisc(isPlaying = state.isPlaying, modifier = Modifier.fillMaxSize())
+                        } else {
+                            CoverArt(url, Modifier.fillMaxSize(), radius = 20, title = track.title, artists = track.artists, id = track.id)
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -2127,15 +2151,124 @@ private fun PlayerLikeIcon(liked: Boolean, description: String, modifier: Modifi
     }
 }
 
+private val CoverSwatches = listOf(
+    Color(0xFF2B211D) to Color(0xFFE2906D),
+    Color(0xFF222823) to Color(0xFF9FC0A4),
+    Color(0xFF25232B) to Color(0xFFB5ADD4),
+    Color(0xFF2B261D) to Color(0xFFDEC085),
+    Color(0xFF1F2729) to Color(0xFF8BC0CC),
+    Color(0xFF2A2024) to Color(0xFFD49AA8),
+    Color(0xFF252522) to Color(0xFFC2BFA8),
+    Color(0xFF242228) to Color(0xFFC4A8D4)
+)
+
+private fun coverMonogram(title: String, artists: String): String {
+    val source = (artists.ifBlank { title }).trim()
+    val words = source.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }
+    return when {
+        words.size >= 2 -> "${words[0].first()}${words[1].first()}".uppercase()
+        words.size == 1 && words[0].length >= 2 -> words[0].take(2).uppercase()
+        else -> "♫"
+    }
+}
+
 @Composable
-private fun CoverArt(url: String?, modifier: Modifier, radius: Int = 8) {
+private fun FullPlayerVinylDisc(isPlaying: Boolean, modifier: Modifier = Modifier) {
+    val rotation = remember { Animatable(0f) }
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            while (true) {
+                rotation.animateTo(
+                    targetValue = rotation.value + 360f,
+                    animationSpec = tween(durationMillis = 16000, easing = LinearEasing)
+                )
+            }
+        }
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(CardDark),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize(0.84f)
+                .graphicsLayer { rotationZ = rotation.value % 360f }
+                .clip(CircleShape)
+                .background(Color(0xFF1A1B1E))
+                .border(1.dp, Hairline, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize(0.76f)
+                    .clip(CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize(0.58f)
+                        .clip(CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.06f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxSize(0.42f)
+                            .clip(CircleShape)
+                            .background(Color(0xFFB84222))
+                            .border(3.dp, Color(0xFFF5F2EB), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF121213))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverArt(
+    url: String?,
+    modifier: Modifier,
+    radius: Int = 8,
+    title: String = "",
+    artists: String = "",
+    id: String = ""
+) {
     var loading by remember(url) { mutableStateOf(!url.isNullOrBlank()) }
-    Box(modifier.clip(RoundedCornerShape(radius.dp)).background(RaisedDark), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.MusicNote, null, tint = Muted, modifier = Modifier.size(24.dp))
-        if (loading) ShimmerBlock(Modifier.fillMaxSize())
-        if (!url.isNullOrBlank()) AsyncImage(model = url, contentDescription = null,
-            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-            onLoading = { loading = true }, onSuccess = { loading = false }, onError = { loading = false })
+    val shape = RoundedCornerShape(radius.dp)
+    if (!url.isNullOrBlank()) {
+        Box(modifier.clip(shape).background(RaisedDark), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.MusicNote, null, tint = Muted, modifier = Modifier.size(24.dp))
+            if (loading) ShimmerBlock(Modifier.fillMaxSize())
+            AsyncImage(model = url, contentDescription = null,
+                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                onLoading = { loading = true }, onSuccess = { loading = false }, onError = { loading = false })
+        }
+    } else if (title.isNotBlank() || artists.isNotBlank()) {
+        val (bg, fg) = CoverSwatches[abs((id.ifBlank { title }).hashCode()) % CoverSwatches.size]
+        Box(modifier.clip(shape).background(bg).border(1.dp, Hairline, shape), contentAlignment = Alignment.Center) {
+            Text(
+                text = coverMonogram(title, artists),
+                color = fg,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    } else {
+        Box(modifier.clip(shape).background(RaisedDark), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.MusicNote, null, tint = Muted, modifier = Modifier.size(24.dp))
+        }
     }
 }
 
