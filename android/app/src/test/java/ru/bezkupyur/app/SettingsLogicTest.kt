@@ -1,12 +1,17 @@
 package ru.bezkupyur.app
 
+import android.media.AudioDeviceInfo
+import android.os.Build
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.AudioQuality
 import ru.bezkupyur.app.data.ThemeMode
 import ru.bezkupyur.app.data.chooseBitrate
 import ru.bezkupyur.app.data.formatCacheLimitMb
+import ru.bezkupyur.app.ui.isBluetoothHeadphoneDeviceType
 
 class SettingsLogicTest {
     @Test
@@ -52,5 +57,16 @@ class SettingsLogicTest {
     fun cacheLimitHasReadableLabel() {
         assertEquals("500 МБ", formatCacheLimitMb(500))
         assertEquals("Без ограничений", formatCacheLimitMb(0))
+    }
+
+    @Test
+    fun bluetoothAutoPlayTargetsOnlyHeadphones() {
+        assertTrue(isBluetoothHeadphoneDeviceType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, Build.VERSION_CODES.R))
+        assertTrue(isBluetoothHeadphoneDeviceType(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.S))
+        assertFalse(isBluetoothHeadphoneDeviceType(AudioDeviceInfo.TYPE_BLE_HEADSET, Build.VERSION_CODES.R))
+        assertFalse(isBluetoothHeadphoneDeviceType(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, Build.VERSION_CODES.S))
+        assertFalse(isBluetoothHeadphoneDeviceType(AudioDeviceInfo.TYPE_BLE_SPEAKER, Build.VERSION_CODES.S))
+        assertFalse(isBluetoothHeadphoneDeviceType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, Build.VERSION_CODES.S))
+        assertFalse(isBluetoothHeadphoneDeviceType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, Build.VERSION_CODES.S))
     }
 }

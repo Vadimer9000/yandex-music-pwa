@@ -22,7 +22,8 @@ internal class PlayerSwipeGesture(private val threshold: Float) {
         private set
     var y = 0f
         private set
-    private var horizontal: Boolean? = null
+    var horizontal: Boolean? = null
+        private set
 
     fun drag(dx: Float, dy: Float) {
         if (horizontal == null) horizontal = abs(dx) >= abs(dy)
@@ -45,7 +46,10 @@ internal fun Modifier.playerSwipes(
     onRight: (() -> Unit)? = null,
     onUp: (() -> Unit)? = null,
     onDown: (() -> Unit)? = null,
-    onHorizontalOffset: ((Float) -> Unit)? = null
+    onHorizontalOffset: ((Float) -> Unit)? = null,
+    onVerticalDrag: ((Float) -> Unit)? = null,
+    onVerticalDragEnd: (() -> Unit)? = null,
+    hapticFeedback: Boolean = true
 ): Modifier = composed {
     val haptics = LocalHapticFeedback.current
     val actions by rememberUpdatedState(mapOf(
@@ -53,8 +57,10 @@ internal fun Modifier.playerSwipes(
         SwipeDirection.UP to onUp, SwipeDirection.DOWN to onDown
     ))
     val offsetChanged by rememberUpdatedState(onHorizontalOffset)
-    val verticalEnabled = onUp != null || onDown != null
-    val enabled = actions.values.any { it != null }
+    val verticalDrag by rememberUpdatedState(onVerticalDrag)
+    val verticalDragEnd by rememberUpdatedState(onVerticalDragEnd)
+    val verticalEnabled = onUp != null || onDown != null || onVerticalDrag != null
+    val enabled = actions.values.any { it != null } || onVerticalDrag != null
     var x by remember(key) { mutableFloatStateOf(0f) }
     var y by remember(key) { mutableFloatStateOf(0f) }
     val animatedX by animateFloatAsState(x, tween(90), label = "swipe-x")
@@ -67,12 +73,19 @@ internal fun Modifier.playerSwipes(
             val start: (androidx.compose.ui.geometry.Offset) -> Unit = {
                 gesture = PlayerSwipeGesture(threshold); x = 0f; y = 0f; offsetChanged?.invoke(0f)
             }
-            val cancel: () -> Unit = { x = 0f; y = 0f; offsetChanged?.invoke(0f) }
+            val cancel: () -> Unit = {
+                val wasVertical = gesture.horizontal == false
+                x = 0f; y = 0f; offsetChanged?.invoke(0f)
+                if (wasVertical && verticalDrag != null) verticalDragEnd?.invoke()
+            }
             val finish: () -> Unit = {
+                val wasVertical = gesture.horizontal == false
                 val action = actions[gesture.finish()]
                 x = 0f; y = 0f; offsetChanged?.invoke(0f)
-                if (action != null) {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (wasVertical && verticalDrag != null) {
+                    verticalDragEnd?.invoke()
+                } else if (action != null) {
+                    if (hapticFeedback) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     action()
                 }
             }
@@ -83,8 +96,13 @@ internal fun Modifier.playerSwipes(
                     gesture.x.coerceIn(-threshold * 2, threshold * 2) else 0f
                 x = nextX
                 offsetChanged?.invoke(nextX)
-                y = if (actions[if (gesture.y < 0) SwipeDirection.UP else SwipeDirection.DOWN] != null)
-                    gesture.y.coerceIn(-threshold * 2, threshold * 2) else 0f
+                if (gesture.horizontal == false && verticalDrag != null) {
+                    verticalDrag?.invoke(dy)
+                    y = 0f
+                } else {
+                    y = if (actions[if (gesture.y < 0) SwipeDirection.UP else SwipeDirection.DOWN] != null)
+                        gesture.y.coerceIn(-threshold * 2, threshold * 2) else 0f
+                }
             }
             if (verticalEnabled) {
                 detectDragGestures(onDragStart = start, onDragCancel = cancel, onDragEnd = finish) { change, amount ->

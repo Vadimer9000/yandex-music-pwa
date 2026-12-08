@@ -35,7 +35,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -63,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -71,11 +71,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -83,8 +83,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -123,13 +123,14 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     val artwork = state.currentTrack ?: (if (state.account != null) state.waveTracks else state.catalogTracks).firstOrNull()
     val artworkColor = rememberArtworkColorState(artwork?.coverUrl)
     var fullPlayer by rememberSaveable { mutableStateOf(false) }
-    var fullPlayerMounted by rememberSaveable { mutableStateOf(false) }
+    val playerProgress = remember { Animatable(if (fullPlayer) 1f else 0f) }
+    val scope = rememberCoroutineScope()
     var account by rememberSaveable { mutableStateOf(false) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var artistTracksOpen by rememberSaveable(state.selectedArtist?.ref?.source, state.selectedArtist?.ref?.id) { mutableStateOf(false) }
     val closePlayerForNavigation: () -> Unit = {
         fullPlayer = false
-        fullPlayerMounted = false
+        scope.launch { playerProgress.snapTo(0f) }
         settingsOpen = false
     }
     val backFromArtist: () -> Unit = {
@@ -141,11 +142,16 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { snackbar.showSnackbar(it); vm.clearMessage() }
     }
+    LaunchedEffect(state.currentTrack == null) {
+        if (state.currentTrack == null) {
+            fullPlayer = false
+            playerProgress.snapTo(0f)
+        }
+    }
     LaunchedEffect(fullPlayer) {
-        if (fullPlayer) fullPlayerMounted = true
-        else if (fullPlayerMounted) {
-            delay(320)
-            fullPlayerMounted = false
+        val target = if (fullPlayer) 1f else 0f
+        if (playerProgress.value != target) {
+            playerProgress.animateTo(target, tween(if (fullPlayer) 280 else 240, easing = FastOutSlowInEasing))
         }
     }
     LaunchedEffect(state.linkNavigationId) {
@@ -163,6 +169,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     BackHandler(settingsOpen) { settingsOpen = false }
     BackHandler(!settingsOpen && state.selectedArtist != null, onBack = backFromArtist)
     BackHandler(!settingsOpen && state.selectedAlbum != null) { vm.closeAlbum() }
+    BackHandler(fullPlayer && state.currentTrack != null) { fullPlayer = false }
     if (account) AlertDialog(onDismissRequest = { account = false },
         title = { Text(state.account?.displayName ?: "Яндекс ID") },
         text = { Text("Выйти из аккаунта Яндекс Музыки?") },
@@ -187,41 +194,6 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Отмена") } })
     }
     if (state.showAuthDialog) YandexAuthDialog(vm::onTokenReceived) { vm.openAuthDialog(false) }
-    if (fullPlayerMounted && state.currentTrack != null) Dialog(
-        onDismissRequest = { fullPlayer = false },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        val lightSystemBars = BgDark.luminance() >= 0.5f
-        val view = LocalView.current
-        SideEffect {
-            val window = (view.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= 29) window.isStatusBarContrastEnforced = false
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = lightSystemBars
-                    isAppearanceLightNavigationBars = lightSystemBars
-                }
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-            }
-        }
-        val visibility = remember { MutableTransitionState(false) }
-        visibility.targetState = fullPlayer
-        AnimatedVisibility(visibleState = visibility, enter = fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 12 },
-            exit = fadeOut(tween(200)) + slideOutVertically(tween(280)) { it / 10 }) {
-            CompositionLocalProvider(LocalContentColor provides Ink) {
-                FullPlayer(state, vm, artworkColor, onClose = { fullPlayer = false }, onOpenArtist = { artist ->
-                    closePlayerForNavigation()
-                    artistTracksOpen = false
-                    vm.openArtist(SearchArtist(artist))
-                }, onOpenAlbum = { album ->
-                    closePlayerForNavigation()
-                    vm.openAlbum(SearchAlbum(album))
-                })
-            }
-        }
-    }
 
     val backgroundColor = BgDark
     val headerTint = when {
@@ -232,13 +204,14 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
     }
     val safeHeaderTint = artworkTintForSurface(headerTint, backgroundColor)
     val atmosphereHeight = with(LocalDensity.current) { 360.dp.toPx() }
-    Box(Modifier.fillMaxSize().background(backgroundColor).drawBehind {
+    BoxWithConstraints(Modifier.fillMaxSize().background(backgroundColor).drawBehind {
         if (!settingsOpen) {
             drawRect(Brush.verticalGradient(
                 listOf(safeHeaderTint.copy(alpha = 0.19f), Color.Transparent),
                 endY = atmosphereHeight))
         }
     }) {
+        val fullHeightPx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
         Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground, snackbarHost = {
             SnackbarHost(snackbar) { data ->
                 Surface(
@@ -289,9 +262,25 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                 AnimatedVisibility(visible = state.currentTrack != null,
                     enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it },
                     exit = fadeOut(tween(120)) + slideOutVertically(tween(200)) { it }) {
-                    MiniPlayer(if (state.currentTrack != null) state else lastMiniState, vm, artworkColor) {
-                        fullPlayer = true
-                    }
+                    MiniPlayer(
+                        state = if (state.currentTrack != null) state else lastMiniState,
+                        vm = vm,
+                        artworkColor = artworkColor,
+                        onOpen = { fullPlayer = true },
+                        onVerticalDrag = { dy ->
+                            val next = (playerProgress.value - dy / fullHeightPx).coerceIn(0f, 1f)
+                            scope.launch { playerProgress.snapTo(next) }
+                        },
+                        onVerticalDragEnd = {
+                            if (playerProgress.value > 0.12f) {
+                                if (!fullPlayer) fullPlayer = true
+                                else scope.launch { playerProgress.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+                            } else {
+                                if (fullPlayer) fullPlayer = false
+                                else scope.launch { playerProgress.animateTo(0f, tween(220, easing = FastOutSlowInEasing)) }
+                            }
+                        }
+                    )
                 }
                 PrimaryNavigation(state.activeTab, state.settings.showUncensoredTab) { tab -> settingsOpen = false; vm.selectTab(tab) }
             }
@@ -321,7 +310,7 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                     }
                 } else pages.SaveableStateProvider(state.activeTab.name) {
                     when (state.activeTab) {
-                        AppTab.WAVE -> Home(state, vm, artworkColor, backgroundVisible = !fullPlayerMounted)
+                        AppTab.WAVE -> Home(state, vm, artworkColor, backgroundVisible = playerProgress.value < 1f)
                         AppTab.SEARCH -> Search(state, vm, catalog = false)
                         AppTab.UNCENSORED -> Search(state, vm, catalog = true)
                         AppTab.MY -> Collection(state, vm)
@@ -330,6 +319,44 @@ fun AppScreen(state: MainUiState, vm: PlayerViewModel) {
                 }
                 if (state.linkLoading) LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).testTag("track-link-loading"))
+            }
+        }
+        if ((fullPlayer || playerProgress.value > 0f) && state.currentTrack != null) {
+            Box(Modifier.fillMaxSize().graphicsLayer { translationY = (1f - playerProgress.value) * fullHeightPx }) {
+                CompositionLocalProvider(LocalContentColor provides Ink) {
+                    FullPlayer(
+                        state = state,
+                        vm = vm,
+                        artworkColor = artworkColor,
+                        onClose = { fullPlayer = false },
+                        progressProvider = { playerProgress.value },
+                        onVerticalDrag = { dy ->
+                            val current = playerProgress.value
+                            val next = (current - dy / fullHeightPx).coerceIn(0f, 1f)
+                            val consumed = (current - next) * fullHeightPx
+                            if (consumed != 0f) scope.launch { playerProgress.snapTo(next) }
+                            consumed
+                        },
+                        onVerticalDragEnd = { velocityY ->
+                            if (playerProgress.value < 0.82f || velocityY > 800f) {
+                                if (fullPlayer) fullPlayer = false
+                                else scope.launch { playerProgress.animateTo(0f, tween(240, easing = FastOutSlowInEasing)) }
+                            } else {
+                                if (!fullPlayer) fullPlayer = true
+                                else scope.launch { playerProgress.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+                            }
+                        },
+                        onOpenArtist = { artist ->
+                            closePlayerForNavigation()
+                            artistTracksOpen = false
+                            vm.openArtist(SearchArtist(artist))
+                        },
+                        onOpenAlbum = { album ->
+                            closePlayerForNavigation()
+                            vm.openAlbum(SearchAlbum(album))
+                        }
+                    )
+                }
             }
         }
     }
@@ -1730,7 +1757,14 @@ private fun OfflineScreen(state: MainUiState, vm: PlayerViewModel, onDelete: (Tr
 }
 
 @Composable
-private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Color>, onOpen: () -> Unit) {
+private fun MiniPlayer(
+    state: MainUiState,
+    vm: PlayerViewModel,
+    artworkColor: State<Color>,
+    onOpen: () -> Unit,
+    onVerticalDrag: (Float) -> Unit,
+    onVerticalDragEnd: () -> Unit
+) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
     Surface(color = CardDark, shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp,
@@ -1739,7 +1773,9 @@ private fun MiniPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
             .playerSwipes(track.id,
                 onLeft = if (state.hasNextTrack) vm::playNext else null,
                 onRight = if (state.hasPreviousTrack) vm::swipePreviousTrack else null,
-                onUp = onOpen)
+                onVerticalDrag = onVerticalDrag,
+                onVerticalDragEnd = onVerticalDragEnd,
+                hapticFeedback = false)
             .clickable(onClick = onOpen)) {
         val surfaceColor = CardDark
         val safeArtworkTint = artworkTintForSurface(artworkColor.value, surfaceColor)
@@ -1803,8 +1839,17 @@ private fun trackArtists(track: Track, state: MainUiState, vm: PlayerViewModel):
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: State<Color>, onClose: () -> Unit,
-    onOpenArtist: (ArtistRef) -> Unit, onOpenAlbum: (AlbumRef) -> Unit) {
+private fun FullPlayer(
+    state: MainUiState,
+    vm: PlayerViewModel,
+    artworkColor: State<Color>,
+    onClose: () -> Unit,
+    progressProvider: () -> Float,
+    onVerticalDrag: (Float) -> Float,
+    onVerticalDragEnd: (Float) -> Unit,
+    onOpenArtist: (ArtistRef) -> Unit,
+    onOpenAlbum: (AlbumRef) -> Unit
+) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
     var scrubPreview by remember(track.id) { mutableStateOf<Float?>(null) }
@@ -1860,7 +1905,32 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
             if (url != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
         }, enabled = track.uncensoredUrls.isNotEmpty()) { Text("Открыть источник") } },
         dismissButton = { TextButton(onClick = { showSource = false }) { Text("Закрыть") } })
-    Box(Modifier.fillMaxSize().testTag("full-player").drawBehind {
+    val dismissNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y < 0f && progressProvider() < 1f) {
+                    return Offset(0f, onVerticalDrag(available.y))
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    return Offset(0f, onVerticalDrag(available.y))
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (progressProvider() < 1f) {
+                    onVerticalDragEnd(available.y)
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().testTag("full-player").nestedScroll(dismissNestedScroll).drawBehind {
         val tint = contrastSafeArtworkColor(artworkColor.value, darkSurface)
         drawRect(Brush.verticalGradient(listOf(
             lerp(backgroundColor, tint, 0.62f), lerp(backgroundColor, tint, 0.28f), backgroundColor)))
@@ -1869,7 +1939,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
             val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth().playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose),
+                Row(Modifier.fillMaxWidth().playerSwipes(track.id, swipeNext, swipePrevious, hapticFeedback = false),
                     verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Default.KeyboardArrowDown, "Закрыть плеер", tint = Ink) }
                     TextButton(onClick = {
@@ -1887,7 +1957,7 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                 }
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.widthIn(max = coverSize).fillMaxWidth().aspectRatio(1f)
-                    .playerSwipes(track.id, swipeNext, swipePrevious, onDown = onClose)
+                    .playerSwipes(track.id, swipeNext, swipePrevious, hapticFeedback = false)
                     .graphicsLayer { scaleX = coverScale.value; scaleY = coverScale.value }
                     .shadow(24.dp, RoundedCornerShape(20.dp))) {
                     AnimatedContent(targetState = track.coverUrl, transitionSpec = {

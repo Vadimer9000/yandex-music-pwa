@@ -239,15 +239,12 @@ class PlayerViewModel @JvmOverloads constructor(
     private var autoPlayBluetoothDone = false
     private var audioDeviceCallback: AudioDeviceCallback? = null
 
-    private fun isBluetoothDevice(device: AudioDeviceInfo): Boolean =
-        device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET || device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+    private fun isBluetoothHeadphones(device: AudioDeviceInfo): Boolean =
+        isBluetoothHeadphoneDeviceType(device.type)
 
     private fun isBluetoothAudioConnected(): Boolean {
         val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
-        return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::isBluetoothDevice)
+        return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::isBluetoothHeadphones)
     }
 
     private fun maybeAutoPlayBluetooth() {
@@ -257,8 +254,11 @@ class PlayerViewModel @JvmOverloads constructor(
         if (!isBluetoothAudioConnected()) return
         when {
             current.currentTrack != null && mediaController != null -> {
-                autoPlayBluetoothDone = true
-                mediaController?.play()
+                mediaController?.let { ctrl ->
+                    autoPlayBluetoothDone = true
+                    if (ctrl.playbackState == Player.STATE_IDLE) ctrl.prepare()
+                    ctrl.play()
+                }
             }
             current.waveTracks.isNotEmpty() -> {
                 autoPlayBluetoothDone = true
@@ -283,9 +283,15 @@ class PlayerViewModel @JvmOverloads constructor(
         val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         val cb = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-                if (addedDevices.any(::isBluetoothDevice)) {
+                if (addedDevices.any(::isBluetoothHeadphones)) {
                     autoPlayBluetoothDone = false
                     maybeAutoPlayBluetooth()
+                }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                if (removedDevices.any(::isBluetoothHeadphones) && !isBluetoothAudioConnected()) {
+                    autoPlayBluetoothDone = false
                 }
             }
         }
@@ -509,11 +515,16 @@ class PlayerViewModel @JvmOverloads constructor(
 
     fun updateSettings(settings: AppSettings) {
         val wasOffline = _state.value.settings.offlineMode
+        val wasAutoPlayBluetooth = _state.value.settings.autoPlayBluetooth
         settingsStore.settings = settings
         api.offlineMode = settings.offlineMode
         _state.update {
             it.copy(settings = settings, activeTab = if (it.settings.showUncensoredTab &&
                 !settings.showUncensoredTab && it.activeTab == AppTab.UNCENSORED) AppTab.WAVE else it.activeTab)
+        }
+        if (!wasAutoPlayBluetooth && settings.autoPlayBluetooth) {
+            autoPlayBluetoothDone = false
+            maybeAutoPlayBluetooth()
         }
         if (!wasOffline && settings.offlineMode) {
             closeArtist()
@@ -1755,3 +1766,7 @@ class PlayerViewModel @JvmOverloads constructor(
         super.onCleared()
     }
 }
+
+internal fun isBluetoothHeadphoneDeviceType(type: Int, sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+    type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+        (sdkInt >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET)
