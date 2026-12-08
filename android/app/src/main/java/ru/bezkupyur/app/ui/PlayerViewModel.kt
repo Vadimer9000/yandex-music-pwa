@@ -41,6 +41,7 @@ import ru.bezkupyur.app.data.OfflineStore
 import ru.bezkupyur.app.data.PlaylistItem
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.ListeningStore
+import ru.bezkupyur.app.data.mergeSearchTracks
 import ru.bezkupyur.app.data.rankArtistTracks
 import ru.bezkupyur.app.data.canAutomaticallyDownload
 import ru.bezkupyur.app.data.AlbumRef
@@ -85,6 +86,7 @@ data class MainUiState(
     val playlistTracks: List<Track> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<Track> = emptyList(),
+    val searchLocalMatches: List<Track> = emptyList(),
     val searchArtists: List<SearchArtist> = emptyList(),
     val selectedArtist: SearchArtist? = null,
     val selectedAlbum: SearchAlbum? = null,
@@ -566,7 +568,7 @@ class PlayerViewModel @JvmOverloads constructor(
             it.copy(
                 account = null,
                 pendingWaveSettings = null,
-                searchResults = emptyList(),
+                searchResults = emptyList(), searchLocalMatches = emptyList(),
                 searchArtists = emptyList(),
                 searchAlbums = emptyList(),
                 searchLoadingSections = emptySet(),
@@ -1028,7 +1030,7 @@ class PlayerViewModel @JvmOverloads constructor(
         searchMoreJobs.clear()
         val q = query.trim()
         if (q.isEmpty()) {
-            _state.update { it.copy(searchQuery = query, searchResults = emptyList(), searchArtists = emptyList(),
+            _state.update { it.copy(searchQuery = query, searchResults = emptyList(), searchLocalMatches = emptyList(), searchArtists = emptyList(),
                 searchAlbums = emptyList(), searchLoadingSections = emptySet(), searchErrors = emptyMap(),
                 searchPages = emptyMap(), searchTotals = emptyMap(), searchHasMore = emptySet(), isLoadingList = false) }
             return
@@ -1037,7 +1039,7 @@ class PlayerViewModel @JvmOverloads constructor(
         val token = authStore.token.takeUnless { _state.value.settings.offlineMode }
         val loadingSections = if (token == null) emptySet() else if (directId != null) setOf(SearchSection.TRACKS)
             else SearchSection.values().toSet()
-        _state.update { it.copy(searchQuery = query, searchResults = emptyList(), searchArtists = emptyList(),
+        _state.update { it.copy(searchQuery = query, searchResults = emptyList(), searchLocalMatches = emptyList(), searchArtists = emptyList(),
             searchAlbums = emptyList(), searchLoadingSections = loadingSections, searchErrors = emptyMap(),
             searchPages = emptyMap(), searchTotals = emptyMap(), searchHasMore = emptySet(),
             isLoadingList = true) }
@@ -1045,7 +1047,7 @@ class PlayerViewModel @JvmOverloads constructor(
             delay(300)
             val localMatches = withContext(Dispatchers.Default) { localSearch(q) }.map { decorateTrack(it) }
             _state.update { state ->
-                if (state.searchQuery.trim() == q) state.copy(searchResults = localMatches,
+                if (state.searchQuery.trim() == q) state.copy(searchResults = localMatches, searchLocalMatches = localMatches,
                     isLoadingList = token != null && state.searchLoadingSections.isNotEmpty()) else state
             }
             if (token == null) return@launch
@@ -1059,19 +1061,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 return@launch
             }
 
-            val allPage = cancellableResult { api.searchCatalog(token, q) }.getOrNull()
-            allPage?.tracks?.let { completeTrackSearch(q, localMatches, it.copy(items = it.items.map(::decorateTrack))) }
-            allPage?.artists?.let { completeArtistSearch(q, it) }
-            allPage?.albums?.let { completeAlbumSearch(q, it) }
-            val missingSections = SearchSection.values().filter { section ->
-                when (section) {
-                    SearchSection.TRACKS -> allPage?.tracks == null
-                    SearchSection.ARTISTS -> allPage?.artists == null
-                    SearchSection.ALBUMS -> allPage?.albums == null
-                }
-            }
             coroutineScope {
-                missingSections.forEach { section ->
+                SearchSection.values().forEach { section ->
                     launch {
                         when (section) {
                             SearchSection.TRACKS -> cancellableResult {
@@ -1116,9 +1107,11 @@ class PlayerViewModel @JvmOverloads constructor(
     private fun completeTrackSearch(query: String, local: List<Track>, page: SearchPage<Track>, append: Boolean = false) {
         _state.update { state ->
             if (state.searchQuery.trim() != query) return@update state
-            val tracks = if (append) state.searchResults + page.items else page.items + local
+            val localMatches = if (append) state.searchLocalMatches else local
+            val tracks = mergeSearchTracks(
+                if (append) state.searchResults else emptyList(), page.items, localMatches, page.hasNextPage)
             val remaining = state.searchLoadingSections - SearchSection.TRACKS
-            state.copy(searchResults = tracks.distinctBy { it.originalYandexTrackId ?: it.id },
+            state.copy(searchResults = tracks, searchLocalMatches = localMatches,
                 searchLoadingSections = remaining, isLoadingList = remaining.isNotEmpty(),
                 searchErrors = state.searchErrors - SearchSection.TRACKS,
                 searchPages = state.searchPages + (SearchSection.TRACKS to page.page),

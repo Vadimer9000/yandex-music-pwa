@@ -29,6 +29,7 @@ import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.AuthStore
 import ru.bezkupyur.app.data.SettingsStore
 import ru.bezkupyur.app.data.Track
+import ru.bezkupyur.app.data.sortArtistCatalog
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.SearchAlbum
 import ru.bezkupyur.app.player.PlayNextOrder
@@ -72,6 +73,17 @@ class PlaybackQueueTest {
 
     private fun settle() { shadowOf(Looper.getMainLooper()).idle() }
     private fun ids() = vm.state.value.currentQueue.map { it.id }
+
+    @Test fun sortedArtistSelectionKeepsDisplayedOrderInQueue() {
+        val tracks = listOf(track("a"), track("b"), track("c")).map {
+            it.copy(uncensoredUrls = listOf("https://example.invalid/${it.id}.mp3"))
+        }
+        val displayed = sortArtistCatalog(tracks, "", 3, mapOf("c" to 3L, "b" to 1L))
+        vm.playQueue(displayed, 1)
+        settle()
+        assertEquals(listOf("c", "b", "a"), ids())
+        assertEquals("b", vm.state.value.currentTrack?.id)
+    }
 
     @Test fun ordinaryPlaybackDoesNotStartAutomaticDownload() {
         vm.updateSettings(AppSettings(autoDownload = true))

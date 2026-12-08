@@ -100,6 +100,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.AlbumRef
+import ru.bezkupyur.app.data.sortArtistCatalog
 import ru.bezkupyur.app.data.Track
 import ru.bezkupyur.app.data.SearchArtist
 import ru.bezkupyur.app.data.SearchAlbum
@@ -871,22 +872,9 @@ private fun ArtistTracksScreen(state: MainUiState, vm: PlayerViewModel) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val trackSortLabels = listOf(if (state.artistSourceRanked) "По популярности" else "Порядок каталога", "По названию", "По длительности", "По прослушиваниям")
-    val filteredTracks = remember(state.artistAllTracks, state.artistTracks, state.artistSourceRanked, trackQuery, trackSort, state.artistListenCounts) {
-        val rankedTracks = if (state.artistSourceRanked) {
-            (state.artistTracks + state.artistAllTracks).distinctBy { it.originalYandexTrackId ?: it.id }
-        } else state.artistAllTracks
-        val matching = rankedTracks.filter {
-            trackQuery.isBlank() || it.title.contains(trackQuery.trim(), ignoreCase = true) ||
-                it.artists.contains(trackQuery.trim(), ignoreCase = true)
-        }
-        when (trackSort) {
-            1 -> matching.sortedWith(compareBy<Track> { it.title.lowercase(java.util.Locale.ROOT) }
-                .thenBy { it.artists.lowercase(java.util.Locale.ROOT) })
-            2 -> matching.sortedBy { it.durationMs }
-            3 -> matching.sortedByDescending { state.artistListenCounts[it.originalYandexTrackId ?: it.id] ?: 0L }
-            else -> matching
-        }
+    val trackSortLabels = listOf("Порядок каталога", "По названию", "По длительности", "По прослушиваниям")
+    val filteredTracks = remember(state.artistAllTracks, trackQuery, trackSort, state.artistListenCounts) {
+        sortArtistCatalog(state.artistAllTracks, trackQuery, trackSort, state.artistListenCounts)
     }
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("artist-tracks-screen"), state = listState,
         contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -959,9 +947,8 @@ private fun ArtistScreen(state: MainUiState, vm: PlayerViewModel, onOpenTracks: 
     val familiarTracks = remember(state.artistAllTracks, state.artistListenCounts) {
         state.artistAllTracks.filter { (state.artistListenCounts[it.originalYandexTrackId ?: it.id] ?: 0L) > 0L }
     }
-    val newestFirstReleases = remember(state.artistAlbums) {
-        state.artistAlbums.sortedByDescending { it.releaseDate?.takeIf(String::isNotBlank) ?: it.year?.toString().orEmpty() }
-    }
+    // direct-albums?sort-by=year supplies the release order, including ties and partial dates.
+    val newestFirstReleases = state.artistAlbums
     val releases = remember(newestFirstReleases, releaseFilter) {
         newestFirstReleases.filter { album ->
             val type = album.type.orEmpty().lowercase(java.util.Locale.ROOT)

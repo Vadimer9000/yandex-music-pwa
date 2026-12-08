@@ -314,7 +314,7 @@ class ExpandedSearchSmokeTest {
             compose.onNodeWithTag("artist-tracks-screen").performScrollToNode(matcher)
             return compose.onNode(matcher).performScrollTo()
         }
-        compose.onNodeWithText("По популярности").assertExists()
+        compose.onNodeWithText("Порядок каталога").assertExists()
         scrollToTracksNode(hasTestTag("artist-track-sort")).performClick()
         compose.onNodeWithText("По названию").performClick()
         compose.onNodeWithText("По названию").assertExists()
@@ -356,7 +356,7 @@ class ExpandedSearchSmokeTest {
             val lowerBounds = compose.onNodeWithText(lower).assertIsDisplayed().boundsOnUiThread()
             org.junit.Assert.assertTrue("Incorrect track order", upperBounds.bottom <= lowerBounds.top)
         }
-        assertOrder(first.title, second.title)
+        assertOrder(second.title, first.title)
         listOf("По названию", "По длительности", "По прослушиваниям").forEach { label ->
             compose.onNodeWithTag("artist-tracks-screen").performScrollToNode(hasTestTag("artist-track-sort"))
             compose.onNodeWithTag("artist-track-sort").performClick()
