@@ -2,6 +2,13 @@ package ru.bezkupyur.app.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -228,6 +235,63 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
 
+    private var autoPlayBluetoothDone = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+
+    private fun isBluetoothDevice(device: AudioDeviceInfo): Boolean =
+        device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET || device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+
+    private fun isBluetoothAudioConnected(): Boolean {
+        val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any(::isBluetoothDevice)
+    }
+
+    private fun maybeAutoPlayBluetooth() {
+        if (!autoStart || autoPlayBluetoothDone) return
+        val current = _state.value
+        if (!current.settings.autoPlayBluetooth || current.isPlaying || current.isLoadingTrack) return
+        if (!isBluetoothAudioConnected()) return
+        when {
+            current.currentTrack != null && mediaController != null -> {
+                autoPlayBluetoothDone = true
+                mediaController?.play()
+            }
+            current.waveTracks.isNotEmpty() -> {
+                autoPlayBluetoothDone = true
+                playQueue(current.waveTracks, 0)
+            }
+            current.account == null || current.settings.offlineMode -> {
+                when {
+                    current.offlineTracks.isNotEmpty() -> {
+                        autoPlayBluetoothDone = true
+                        playQueue(current.offlineTracks, 0, source = "Офлайн")
+                    }
+                    current.catalogTracks.isNotEmpty() -> {
+                        autoPlayBluetoothDone = true
+                        playQueue(current.catalogTracks, 0, source = "Без купюр")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun registerBluetoothAudioCallback() {
+        val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                if (addedDevices.any(::isBluetoothDevice)) {
+                    autoPlayBluetoothDone = false
+                    maybeAutoPlayBluetooth()
+                }
+            }
+        }
+        audioDeviceCallback = cb
+        am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+    }
+
     init {
         api.offlineMode = settingsStore.settings.offlineMode
         observeTrackLikes()
@@ -244,8 +308,10 @@ class PlayerViewModel @JvmOverloads constructor(
                 offlineTracks = cached.second.map(::decorateTrack)) }
             if (_state.value.catalogQuery.isNotBlank()) filterCatalog(_state.value.catalogQuery)
             if (autoStart && !_state.value.settings.offlineMode) refreshCatalog()
+            maybeAutoPlayBluetooth()
         }
         if (autoStart) {
+            registerBluetoothAudioCallback()
             connectMediaController()
             if (!_state.value.settings.offlineMode) restoreAccount()
             startProgressTicker()
@@ -315,6 +381,7 @@ class PlayerViewModel @JvmOverloads constructor(
         ctrl.addListener(listener)
         syncControllerQueue(ctrl)
         controllerReady.complete(ctrl)
+        maybeAutoPlayBluetooth()
     }
 
     private fun syncControllerQueue(ctrl: Player) {
@@ -758,6 +825,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     _state.update { it.copy(waveStation = station.copy(batchId = batch.batchId,
                         settings = settings ?: it.waveStation.settings), waveTracks = merged) }
                     if (start) playQueue(_state.value.waveTracks, 0)
+                    else maybeAutoPlayBluetooth()
                 }.onFailure { error ->
                     currentCoroutineContext().ensureActive()
                     _state.update { it.copy(waveError = error.message ?: "Не удалось загрузить волну") }
@@ -1632,6 +1700,11 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        audioDeviceCallback?.let { cb ->
+            (getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?.unregisterAudioDeviceCallback(cb)
+        }
+        audioDeviceCallback = null
         lyricsJob?.cancel()
         playerListener?.let { mediaController?.removeListener(it) }
         controllerReady.cancel()

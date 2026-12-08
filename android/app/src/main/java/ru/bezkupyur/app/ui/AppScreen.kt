@@ -2022,6 +2022,9 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                                 if (state.shuffleEnabled) Accent else Color.Transparent, CircleShape))
                         }
                     }
+                    IconButton(onClick = { showLyrics = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = Muted)
+                    }
                     IconButton(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
                         enabled = !downloading, modifier = Modifier.size(48.dp).semantics {
                             stateDescription = if (downloading) "Загрузка…" else if (downloaded) "Скачано" else "Не скачано"
@@ -2032,17 +2035,11 @@ private fun FullPlayer(state: MainUiState, vm: PlayerViewModel, artworkColor: St
                         else Icon(if (downloaded) Icons.Default.DownloadDone else Icons.Default.Download,
                             if (downloaded) "Удалить офлайн" else "Скачать", tint = if (downloaded) Accent else Muted)
                     }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showLyrics = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = Muted)
-                    }
                     IconButton(onClick = shareTrack, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Share, contentDescription = "Поделиться", tint = Muted)
                     }
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
