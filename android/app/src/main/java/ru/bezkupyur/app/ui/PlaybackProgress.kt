@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,15 +65,16 @@ enum class PlaybackState {
  * [progress] is always a fraction from 0f to 1f. [durationMs] is used to
  * determine whether seeking is available. Unknown or nonpositive durations
  * disable seeking. [onSeek] receives the final normalized fraction after a tap
- * or completed drag; a cancelled drag does not seek. [onScrubPreview] follows
- * the finger while dragging and is cleared on release or cancellation. The
+ * or completed drag; a cancelled or multi-touch gesture does not seek.
+ * [onScrubPreview] follows the finger and is cleared on release or cancellation. The
  * caller owns the progress and updates it after handling the callback.
  * Playback state does not prevent seeking while paused or buffering.
  *
  * The Canvas track leaves a 4 dp gap around the transparent ring thumb. Pressing
  * or dragging enlarges the ring without changing the component's layout bounds.
  * Three waves taper to the played segment's edges. Playing moves the waves;
- * pause and buffering freeze their phase and ease their amplitude down to zero.
+ * holding the timeline, pausing and buffering freeze their phase and ease their
+ * amplitude down to zero.
  */
 @Composable
 fun PlaybackProgress(
@@ -97,7 +98,7 @@ fun PlaybackProgress(
     // Read theme colours during composition, outside Canvas draw lambdas.
     val activeColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f)
     val inactiveColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.24f else 0.12f)
-    val moving = enabled && playbackState == PlaybackState.Playing
+    val moving = enabled && !isDragging && playbackState == PlaybackState.Playing
     val amplitude = animateFloatAsState(
         targetValue = if (moving) 1f else 0f,
         animationSpec = tween(320),
@@ -144,12 +145,14 @@ fun PlaybackProgress(
                         while (true) {
                             val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            // Keep ownership tied to the original finger. A second
+                            // pointer or external cancellation discards the preview.
+                            if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
                             lastX = change.position.x
                             val movement = change.position - down.position
                             val horizontal = kotlin.math.abs(movement.x)
                             val vertical = kotlin.math.abs(movement.y)
                             if (!dragging) {
-                                if (change.isConsumed) break
                                 when {
                                     horizontal > viewConfiguration.touchSlop && horizontal >= vertical -> {
                                         dragging = true
@@ -158,23 +161,17 @@ fun PlaybackProgress(
                                         change.consume()
                                     }
                                     vertical > viewConfiguration.touchSlop && vertical > horizontal -> break
-                                    !change.pressed -> {
-                                        completed = event.type == PointerEventType.Release &&
-                                            !change.isConsumed
-                                        break
-                                    }
                                 }
-                            } else if (change.pressed) {
+                            } else {
                                 dragProgress = fractionAt(change.position.x)
                                 preview.value(dragProgress)
                                 change.consume()
-                            } else {
-                                dragProgress = fractionAt(change.position.x)
-                                // Pointer-input cancellation is delivered as a
-                                // synthetic up event whose change is already
-                                // consumed. Only an unconsumed release commits.
-                                completed = event.type == PointerEventType.Release &&
-                                    !change.isConsumed
+                            }
+                            // Handle release after direction arbitration too: a
+                            // quick drag can first cross touch slop in its up event.
+                            // Synthetic cancellation was rejected above as consumed.
+                            if (!change.pressed) {
+                                completed = event.type == PointerEventType.Release
                                 change.consume()
                                 break
                             }
