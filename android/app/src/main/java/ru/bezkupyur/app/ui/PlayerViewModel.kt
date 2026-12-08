@@ -1203,7 +1203,6 @@ class PlayerViewModel @JvmOverloads constructor(
         }
         syncCatalogMetadata(page.items)
     }
-    }
 
     private fun completeArtistSearch(query: String, page: SearchPage<SearchArtist>, append: Boolean = false) {
         _state.update { state ->
