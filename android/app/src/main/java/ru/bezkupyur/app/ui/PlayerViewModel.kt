@@ -52,6 +52,7 @@ import ru.bezkupyur.app.data.mergeSearchTracks
 import ru.bezkupyur.app.data.rankArtistTracks
 import ru.bezkupyur.app.data.canAutomaticallyDownload
 import ru.bezkupyur.app.data.AlbumRef
+import ru.bezkupyur.app.data.YandexMusicLink
 import ru.bezkupyur.app.data.YandexTrackLink
 import ru.bezkupyur.app.data.AlbumVolume
 import ru.bezkupyur.app.data.SearchAlbum
