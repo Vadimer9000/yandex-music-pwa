@@ -1241,7 +1241,7 @@ class PlayerViewModel @JvmOverloads constructor(
     fun openTrackLink(text: String) {
         val link = YandexMusicLink.parse(text)
         if (link == null) {
-            _state.update { it.copy(statusMessage = "Ссылка Яндекс Музыки не распознана") }
+            _state.update { it.copy(statusMessage = "Ссылка на трек Яндекс Музыки не распознана") }
             return
         }
         openMusicLink(link)
