@@ -449,8 +449,10 @@ class StabilityTest {
         AuthStore(app).token = "test-token"
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.queryParameter("type")) {
-                "all" -> MockResponse().setBody("""{"result":{
-                    "tracks":{"total":1,"perPage":20,"results":[{"id":"12","title":"Song","artists":[]}]},
+                "track" -> MockResponse().setBody("""{"result":{
+                    "tracks":{"total":1,"perPage":20,"results":[{"id":"12","title":"Song","artists":[]}]}
+                }}""")
+                "album" -> MockResponse().setBody("""{"result":{
                     "albums":{"total":21,"perPage":20,"results":[{"id":"34","title":"Record",
                       "coverUri":"avatars.yandex.net/%%","year":2024,
                       "artists":[{"id":"56","name":"Artist"}]}]}
@@ -461,8 +463,11 @@ class StabilityTest {
         }
         val vm = model()
         vm.search("query")
-        withTimeout(5000) { vm.state.first { it.searchErrors.containsKey(SearchSection.ARTISTS) } }
-        val state = vm.state.value
+        val state = withTimeout(5000) {
+            vm.state.first {
+                it.searchErrors.containsKey(SearchSection.ARTISTS) && it.searchLoadingSections.isEmpty()
+            }
+        }
         assertEquals("12", state.searchResults.single().id)
         assertEquals("34", state.searchAlbums.single().ref.id)
         assertEquals("https://avatars.yandex.net/1000x1000", state.searchAlbums.single().coverUrl)
