@@ -773,9 +773,8 @@ class PlayerViewModel @JvmOverloads constructor(
     private suspend fun loadMyLibrary(token: String, uid: String) {
         _state.update { it.copy(isLoadingLibrary = true) }
         cancellableResult {
-            trackLikes.refresh(api)
+            val ids = trackLikes.refresh(api)
             if (authStore.token != token || authStore.uid != uid) return@cancellableResult
-            val ids = likedIds.toList()
             val artistIds = try {
                 api.getLikedArtistIds(token, uid)
             } catch (error: CancellationException) {
@@ -790,8 +789,8 @@ class PlayerViewModel @JvmOverloads constructor(
             if (authStore.token != token || authStore.uid != uid) return@cancellableResult
             _state.update {
                 it.copy(
-                    likedTracks = (trackLikes.state.value.changedTracks.values.filter { canonicalTrackId(it) in likedIds } +
-                        liked.filter { canonicalTrackId(it) in likedIds }).distinctBy(::canonicalTrackId).map(::decorateTrack),
+                    likedTracks = (liked.filter { canonicalTrackId(it) in likedIds } +
+                        trackLikes.state.value.changedTracks.values.filter { canonicalTrackId(it) in likedIds }).distinctBy(::canonicalTrackId).map(::decorateTrack),
                     playlists = playlists,
                     waveTracks = it.waveTracks.map(::decorateTrack),
                     currentTrack = it.currentTrack?.let(::decorateTrack),
@@ -1454,13 +1453,12 @@ class PlayerViewModel @JvmOverloads constructor(
             trackLikes.state.collect { likes ->
                 val additions = likes.changedTracks.values.filter { canonicalTrackId(it) in likes.ids }
                     .map { it.copy(isLiked = true) }
-                val changedIds = likes.changedTracks.keys
                 _state.update { state ->
                     val liked = state.likedTracks.filter { canonicalTrackId(it) in likes.ids }
                     state.copy(
                         currentTrack = state.currentTrack?.let(::decorateTrack),
                         waveTracks = state.waveTracks.map(::decorateTrack),
-                        likedTracks = (additions + liked.filterNot { canonicalTrackId(it) in changedIds })
+                        likedTracks = (additions.filterNot { added -> liked.any { canonicalTrackId(it) == canonicalTrackId(added) } } + liked)
                             .distinctBy(::canonicalTrackId).map(::decorateTrack),
                         playlistTracks = state.playlistTracks.map(::decorateTrack),
                         searchResults = state.searchResults.map(::decorateTrack),

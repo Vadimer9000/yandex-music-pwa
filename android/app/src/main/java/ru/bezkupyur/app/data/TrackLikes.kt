@@ -57,16 +57,17 @@ internal class TrackLikes private constructor(context: Context) {
     suspend fun refresh(api: YandexMusicApi) = refreshMutex.withLock {
         val requestGeneration = accountGeneration
         val requestAccount = account
-        val uid = requestAccount.first ?: return@withLock
-        val token = requestAccount.second ?: return@withLock
+        val uid = requestAccount.first ?: return@withLock emptyList<String>()
+        val token = requestAccount.second ?: return@withLock emptyList<String>()
         val started = revision
         val remote = api.getLikedTrackIds(token, uid).toMutableSet()
-        if (requestAccount != account || requestGeneration != accountGeneration) return@withLock
+        if (requestAccount != account || requestGeneration != accountGeneration) return@withLock emptyList<String>()
         // A late library response must not undo a successful button press.
         changes.filterValues { it.first > started }.forEach { (id, change) ->
             if (change.second.isLiked) remote.add(id) else remote.remove(id)
         }
         publish(state.value.copy(ids = remote, ready = true))
+        remote.toList()
     }
 
     /** Returns null when unavailable or already in flight; never toggles optimistically. */

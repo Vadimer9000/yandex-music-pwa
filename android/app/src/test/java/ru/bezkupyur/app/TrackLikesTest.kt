@@ -139,6 +139,13 @@ class TrackLikesTest {
         }
     }
 
+    @Test fun refreshReturnsLibraryOrderInsteadOfCachedSetOrder() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"result":{"library":{"tracks":[{"id":"30"},{"id":"10"},{"id":"20"}]}}}"""))
+        assertEquals(listOf("30", "10", "20"), likes.refresh(api))
+        server.enqueue(MockResponse().setBody("""{"result":{"library":{"tracks":[{"id":"20"},{"id":"30"},{"id":"10"}]}}}"""))
+        assertEquals(listOf("20", "30", "10"), likes.refresh(api))
+    }
+
     @Test fun failureKeepsConfirmedStateAndAllowsRetry() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(500).setBody("{}"))
         try {
