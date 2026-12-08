@@ -3,6 +3,7 @@ package ru.bezkupyur.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import ru.bezkupyur.app.data.YandexMusicLink
 import ru.bezkupyur.app.data.YandexTrackLink
 
 class YandexTrackLinkTest {
@@ -29,5 +30,14 @@ class YandexTrackLinkTest {
             "https://music.yandex.ru/track/-1",
             "123"
         )) assertNull(link, YandexTrackLink.parse(link))
+    }
+
+    @Test fun parsesTrackAlbumAndArtistLinks() {
+        assertEquals(YandexMusicLink.Track("59325581"), YandexMusicLink.parse("https://music.yandex.ru/track/59325581"))
+        assertEquals(YandexMusicLink.Track("123", "45"), YandexMusicLink.parse("https://music.yandex.ru/album/45/track/123"))
+        assertEquals(YandexMusicLink.Album("45"), YandexMusicLink.parse("https://music.yandex.ru/album/45?utm_source=share"))
+        assertEquals(YandexMusicLink.Artist("678"), YandexMusicLink.parse("https://music.yandex.ru/artist/678"))
+        assertEquals(YandexMusicLink.Artist("678"), YandexMusicLink.parse("https://music.yandex.ru/artist/678/tracks"))
+        assertNull(YandexMusicLink.parse("https://evil.com/artist/678"))
     }
 }

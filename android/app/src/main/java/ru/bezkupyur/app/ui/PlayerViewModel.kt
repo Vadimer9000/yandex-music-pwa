@@ -214,7 +214,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val autoDownloadMutex = Mutex()
     private var downloadedIds: Set<String> = emptySet()
     private var sharedJob: Job? = null
-    private var pendingTrackLink: YandexTrackLink? = null
+    private var pendingMusicLink: YandexMusicLink? = null
     private var wavePlaying: Track? = null
     private var wavePlayingStation: WaveStation? = null
     private var playedSeconds = 0.0
@@ -590,7 +590,7 @@ class PlayerViewModel @JvmOverloads constructor(
             cancellableResult {
                 val info = api.getAccountStatus(clean)
                 authStore.saveAccount(clean, info)
-                pendingTrackLink?.let(::openTrackLink)
+                pendingMusicLink?.let(::openMusicLink)
                 _state.update {
                     it.copy(
                         account = info,
@@ -625,7 +625,7 @@ class PlayerViewModel @JvmOverloads constructor(
         searchMoreJobs.clear()
         playbackJob?.cancel()
         sharedJob?.cancel()
-        pendingTrackLink = null
+        pendingMusicLink = null
         _state.update { it.copy(linkLoading = false) }
         mediaController?.pause()
         finishWaveTrack(false)
@@ -1229,26 +1229,66 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun openSharedText(text: String) {
-        val link = YandexTrackLink.parse(text)
-            ?: text.trim().takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }?.let { YandexTrackLink(it) }
-        if (link != null) openTrackLink(link) else {
+        val link = YandexMusicLink.parse(text)
+            ?: text.trim().takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }?.let { YandexMusicLink.Track(it) }
+        if (link != null) openMusicLink(link) else {
             selectTab(AppTab.SEARCH)
             search(text)
         }
     }
 
     fun openTrackLink(text: String) {
-        val link = YandexTrackLink.parse(text)
+        val link = YandexMusicLink.parse(text)
         if (link == null) {
-            _state.update { it.copy(statusMessage = "Ссылка на трек Яндекс Музыки не распознана") }
+            _state.update { it.copy(statusMessage = "Ссылка Яндекс Музыки не распознана") }
             return
         }
-        openTrackLink(link)
+        openMusicLink(link)
+    }
+
+    private fun openMusicLink(link: YandexMusicLink) {
+        when (link) {
+            is YandexMusicLink.Track -> openTrackLink(YandexTrackLink(link.trackId, link.albumId))
+            is YandexMusicLink.Album -> {
+                sharedJob?.cancel()
+                pendingMusicLink = null
+                _state.update { it.copy(linkLoading = false) }
+                if (_state.value.settings.offlineMode) {
+                    _state.update { it.copy(statusMessage = "Выключите офлайн-режим, чтобы открыть этот альбом") }
+                    return
+                }
+                if (authStore.token == null) {
+                    pendingMusicLink = link
+                    _state.update { it.copy(showAuthDialog = true,
+                        statusMessage = "Войдите в аккаунт, чтобы открыть альбом") }
+                    return
+                }
+                closeArtist()
+                openAlbum(SearchAlbum(AlbumRef(id = link.albumId, title = "Альбом")))
+            }
+            is YandexMusicLink.Artist -> {
+                sharedJob?.cancel()
+                pendingMusicLink = null
+                _state.update { it.copy(linkLoading = false) }
+                if (_state.value.settings.offlineMode) {
+                    _state.update { it.copy(statusMessage = "Выключите офлайн-режим, чтобы открыть исполнителя") }
+                    return
+                }
+                if (authStore.token == null) {
+                    pendingMusicLink = link
+                    _state.update { it.copy(showAuthDialog = true,
+                        statusMessage = "Войдите в аккаунт, чтобы открыть исполнителя") }
+                    return
+                }
+                closeAlbum()
+                openArtist(SearchArtist(ArtistRef(id = link.artistId, name = "Исполнитель")))
+            }
+        }
     }
 
     private fun openTrackLink(link: YandexTrackLink) {
         sharedJob?.cancel()
-        pendingTrackLink = null
+        pendingMusicLink = null
         _state.update { it.copy(linkLoading = false) }
         if (_state.value.settings.offlineMode) {
             val local = _state.value.offlineTracks.firstOrNull { canonicalTrackId(it) == link.trackId }
@@ -1260,7 +1300,7 @@ class PlayerViewModel @JvmOverloads constructor(
             return
         }
         val token = authStore.token ?: run {
-            pendingTrackLink = link
+            pendingMusicLink = YandexMusicLink.Track(link.trackId, link.albumId)
             _state.update { it.copy(showAuthDialog = true,
                 statusMessage = "Войдите в аккаунт, чтобы открыть трек") }
             return
@@ -1280,7 +1320,9 @@ class PlayerViewModel @JvmOverloads constructor(
                 _state.update { it.copy(linkNavigationId = it.linkNavigationId + 1) }
                 if (album != null) openAlbum(SearchAlbum(album), link.trackId)
             }.onFailure { error ->
-                if (error is AuthenticationExpiredException) pendingTrackLink = link
+                if (error is AuthenticationExpiredException) {
+                    pendingMusicLink = YandexMusicLink.Track(link.trackId, link.albumId)
+                }
                 reportError(error, error.message ?: "Не удалось открыть трек. Попробуйте ещё раз")
             }
             _state.update { it.copy(linkLoading = false) }

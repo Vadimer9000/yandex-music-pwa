@@ -38,6 +38,8 @@
                 <data android:host="music.yandex.by" />
                 <data android:host="music.yandex.uz" />
                 <data android:pathPrefix="/track/" />
+                <data android:pathPrefix="/album/" />
+                <data android:pathPrefix="/artist/" />
                 <data android:pathPattern="/album/.*/track/.*" />
             </intent-filter>
 
