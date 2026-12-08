@@ -115,11 +115,29 @@ class PlaybackProgressSeekTest {
             assertTrue("Vertical movement must remain available to the parent", parentDrags > 0)
             assertTrue("Vertical movement must not seek", seeks.isEmpty())
         }
-        seeks.clear()
-        timeline.performTouchInput { down(center); moveTo(Offset(width * 0.8f, centerY)); cancel() }
-        compose.runOnIdle {
-            assertEquals(null, previews.last())
-            assertTrue("Cancelled drag must not seek", seeks.isEmpty())
+        for (layout in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+            compose.runOnIdle { direction.value = layout; seeks.clear() }
+            timeline.performTouchInput { down(center); cancel() }
+            compose.runOnIdle {
+                assertEquals(null, previews.last())
+                assertTrue("Cancelled press must not seek", seeks.isEmpty())
+            }
+            timeline.performTouchInput {
+                down(center)
+                moveTo(Offset(width * 0.8f, centerY))
+            }
+            compose.runOnIdle {
+                assertTrue("Drag must produce a preview", previews.last() != null)
+                assertTrue("Drag must defer seek", seeks.isEmpty())
+            }
+            timeline.performTouchInput { cancel() }
+            compose.runOnIdle {
+                assertEquals(null, previews.last())
+                assertTrue("Cancelled drag must not seek", seeks.isEmpty())
+            }
+            assertEquals(0.4f,
+                timeline.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current,
+                0.001f)
         }
         for (unknownDuration in listOf(0L, -1L)) {
             compose.runOnIdle { duration.longValue = unknownDuration; seeks.clear() }

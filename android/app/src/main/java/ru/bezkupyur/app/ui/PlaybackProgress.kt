@@ -159,7 +159,8 @@ fun PlaybackProgress(
                                     }
                                     vertical > viewConfiguration.touchSlop && vertical > horizontal -> break
                                     !change.pressed -> {
-                                        completed = event.type == PointerEventType.Release
+                                        completed = event.type == PointerEventType.Release &&
+                                            !change.isConsumed
                                         break
                                     }
                                 }
@@ -169,7 +170,11 @@ fun PlaybackProgress(
                                 change.consume()
                             } else {
                                 dragProgress = fractionAt(change.position.x)
-                                completed = event.type == PointerEventType.Release
+                                // Pointer-input cancellation is delivered as a
+                                // synthetic up event whose change is already
+                                // consumed. Only an unconsumed release commits.
+                                completed = event.type == PointerEventType.Release &&
+                                    !change.isConsumed
                                 change.consume()
                                 break
                             }
