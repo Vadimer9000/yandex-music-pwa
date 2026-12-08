@@ -852,4 +852,28 @@ class StabilityTest {
         assertEquals(uri, cache.get("39", "account-a"))
     }
 
+    @Test fun audioProbeAcceptsM4aOggFlacAndRejectsHtml() {
+        val catalog = UncensoredCatalog(app, OkHttpClient())
+        assertTrue(catalog.isLikelyAudioHeader(byteArrayOf(0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20), null))
+        assertTrue(catalog.isLikelyAudioHeader("OggS\u0000".toByteArray(), null))
+        assertTrue(catalog.isLikelyAudioHeader("fLaC\u0000".toByteArray(), null))
+        assertTrue(catalog.isLikelyAudioHeader(byteArrayOf(0, 0, 0, 1), "audio/mpeg"))
+        assertFalse(catalog.isLikelyAudioHeader("<!doctype html>".toByteArray(), "text/html"))
+        assertFalse(catalog.isLikelyAudioHeader("{\"error\":true}".toByteArray(), "application/json"))
+    }
+
+    @Test fun mergeKnownMetadataMakesPlaceholderCatalogTrackSearchable() = runBlocking {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) { override fun getFilesDir() = files }
+        val catalog = UncensoredCatalog(context, OkHttpClient())
+        val initial = mapOf("12345" to Track("12345", "Трек 12345", "", isUncensored = true, uncensoredUrls = listOf("https://example.invalid/12345.mp3"), sourceTag = "Без купюр"))
+        val publish = UncensoredCatalog::class.java.getDeclaredMethod("publish", Map::class.java).apply { isAccessible = true }
+        publish.invoke(catalog, initial)
+        assertTrue(catalog.searchLocal("Моя песня").isEmpty())
+        assertTrue(catalog.mergeKnownMetadata(listOf(Track("12345", "Моя песня", "Исполнитель", durationMs = 180_000))))
+        val found = catalog.searchLocal("Моя песня")
+        assertEquals(1, found.size)
+        assertEquals("Исполнитель", found.single().artists)
+    }
+
 }

@@ -807,6 +807,7 @@ class PlayerViewModel @JvmOverloads constructor(
                     val batch = api.getWave(token, station.id, anchor?.let { it.originalYandexTrackId ?: it.id })
                     currentCoroutineContext().ensureActive()
                     val tracks = batch.tracks.map(::decorateTrack)
+                    syncCatalogMetadata(tracks)
                     check(tracks.isNotEmpty()) { "Волна вернула пустую подборку. Попробуйте ещё раз" }
                     val ctrl = mediaController
                     val isWave = ctrl?.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true
@@ -865,6 +866,7 @@ class PlayerViewModel @JvmOverloads constructor(
             likedArtistIds.clear()
             likedArtistIds.addAll(artistIds)
             val liked = api.getTracksByIds(token, ids, likedIds).map { decorateTrack(it) }
+            syncCatalogMetadata(liked)
             val playlists = api.getPlaylists(token, uid)
             if (authStore.token != token || authStore.uid != uid) return@cancellableResult
             _state.update {
@@ -897,6 +899,7 @@ class PlayerViewModel @JvmOverloads constructor(
             cancellableResult {
                 val tracks = api.getPlaylistTracks(token, playlist.uid, playlist.kind, likedIds)
                     .map { decorateTrack(it) }
+                syncCatalogMetadata(tracks)
                 _state.update { it.copy(playlistTracks = tracks, isLoadingLibrary = false) }
             }.onFailure { e ->
                 _state.update { it.copy(isLoadingLibrary = false, statusMessage = e.message) }
@@ -1198,6 +1201,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 searchHasMore = if (page.hasNextPage) state.searchHasMore + SearchSection.TRACKS
                     else state.searchHasMore - SearchSection.TRACKS)
         }
+        syncCatalogMetadata(page.items)
+    }
     }
 
     private fun completeArtistSearch(query: String, page: SearchPage<SearchArtist>, append: Boolean = false) {
@@ -1728,6 +1733,26 @@ class PlayerViewModel @JvmOverloads constructor(
             isLiked = canonicalTrackId(track) in likedIds || track.id in likedIds,
             isDownloaded = track.id in downloadedIds
         )
+    }
+
+    private fun syncCatalogMetadata(tracks: List<Track>) {
+        val candidates = tracks.filter {
+            it.title.isNotBlank() && !it.title.startsWith("Трек ") && catalog.get(canonicalTrackId(it)) != null
+        }.map { it.copy(id = canonicalTrackId(it)) }
+        if (candidates.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (catalog.mergeKnownMetadata(candidates)) {
+                val query = _state.value.catalogQuery
+                val filtered = withContext(Dispatchers.Default) { localSearch(query) }
+                val all = catalog.allTracks().map(::decorateTrack)
+                _state.update {
+                    it.copy(
+                        catalogTracks = all,
+                        uncensoredList = if (it.catalogQuery == query) filtered.map(::decorateTrack) else it.uncensoredList
+                    )
+                }
+            }
+        }
     }
 
     private fun canonicalTrackId(track: Track): String = track.originalYandexTrackId ?: track.id

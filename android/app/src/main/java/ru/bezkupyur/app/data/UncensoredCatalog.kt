@@ -199,18 +199,35 @@ class UncensoredCatalog(
     }
 
     suspend fun updateMetadata(metadata: List<Track>) = withContext(Dispatchers.IO) {
-        synchronized(this@UncensoredCatalog) {
+        mergeKnownMetadata(metadata)
+    }
+
+    fun mergeKnownMetadata(metadata: List<Track>): Boolean {
+        return synchronized(this@UncensoredCatalog) {
             val updated = HashMap(records)
+            var changed = false
             metadata.forEach { remote ->
                 val local = updated[remote.id] ?: return@forEach
-                updated[remote.id] = local.copy(
-                    title = if (local.title.startsWith("Трек ")) remote.title else local.title,
-                    artists = local.artists.ifBlank { remote.artists },
-                    durationMs = local.durationMs.takeIf { it > 0 } ?: remote.durationMs,
-                    coverUrl = local.coverUrl ?: remote.coverUrl).withReferencesFrom(remote)
+                val nextTitle = if (local.title.startsWith("Трек ") && remote.title.isNotBlank() && !remote.title.startsWith("Трек ")) remote.title else local.title
+                val nextArtists = local.artists.ifBlank { remote.artists }
+                val nextDuration = local.durationMs.takeIf { it > 0 } ?: remote.durationMs
+                val nextCover = local.coverUrl ?: remote.coverUrl
+                val merged = local.copy(
+                    title = nextTitle,
+                    artists = nextArtists,
+                    durationMs = nextDuration,
+                    coverUrl = nextCover
+                ).withReferencesFrom(remote)
+                if (merged != local) {
+                    updated[remote.id] = merged
+                    changed = true
+                }
             }
-            publish(updated)
-            saveToDisk()
+            if (changed) {
+                publish(updated)
+                saveToDisk()
+            }
+            changed
         }
     }
 
@@ -244,12 +261,11 @@ class UncensoredCatalog(
                     .header("Range", "bytes=0-1023")
                     .get()
                     .build()
-                withTimeoutOrNull(4000) {
+                withTimeoutOrNull(8000) {
                     client.newCall(req).readResponse { resp ->
                         if (!resp.isSuccessful) false else {
-                            val header = resp.peekBody(3).bytes()
-                            header.size == 3 && (header.contentEquals(byteArrayOf(73, 68, 51)) ||
-                                (header[0].toInt() and 0xff == 0xff && header[1].toInt() and 0xe0 == 0xe0))
+                            val header = resp.peekBody(64).bytes()
+                            isLikelyAudioHeader(header, resp.header("Content-Type"))
                         }
                     }
                 } ?: false
@@ -257,6 +273,23 @@ class UncensoredCatalog(
             if (ok) return@withContext url
         }
         null
+    }
+
+    internal fun isLikelyAudioHeader(bytes: ByteArray, contentType: String?): Boolean {
+        if (bytes.isEmpty()) return false
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+        if (ct != null && (ct.startsWith("text/") || ct == "application/json" || ct == "application/xml")) {
+            return false
+        }
+        val prefix = bytes.copyOfRange(0, minOf(bytes.size, 16)).toString(Charsets.ISO_8859_1).trimStart()
+        if (prefix.startsWith("<") || prefix.startsWith("{")) return false
+        val hasMagic = (bytes.size >= 3 && bytes[0] == 0x49.toByte() && bytes[1] == 0x44.toByte() && bytes[2] == 0x33.toByte()) ||
+            (bytes.size >= 2 && (bytes[0].toInt() and 0xff) == 0xff && (bytes[1].toInt() and 0xe0) == 0xe0) ||
+            (bytes.size >= 4 && bytes[0] == 0x4f.toByte() && bytes[1] == 0x67.toByte() && bytes[2] == 0x67.toByte() && bytes[3] == 0x53.toByte()) ||
+            (bytes.size >= 4 && bytes[0] == 0x66.toByte() && bytes[1] == 0x4c.toByte() && bytes[2] == 0x61.toByte() && bytes[3] == 0x43.toByte()) ||
+            (bytes.size >= 4 && bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte()) ||
+            (bytes.size >= 8 && bytes[4] == 0x66.toByte() && bytes[5] == 0x74.toByte() && bytes[6] == 0x79.toByte() && bytes[7] == 0x70.toByte())
+        return hasMagic || ct?.startsWith("audio/") == true
     }
 
     private fun saveToDisk() {

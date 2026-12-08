@@ -191,17 +191,21 @@ class PlaybackService : MediaSessionService() {
                         if (offline.isDownloaded(id)) Uri.fromFile(offline.trackFile(id))
                         else if (settings.offlineMode) throw IOException("Трек не сохранён для офлайн-прослушивания")
                         else audioUris.get(id, uid, "${settings.autoReplaceUncensored}:${settings.audioQuality}") ?: run {
+                            if (catalog.size == 0 || catalog.get(id) == null) catalog.loadFromDisk()
                             val track = tracks[id] ?: catalog.get(id) ?: throw IOException("Трек не найден")
                             val uncensored = catalog.enrich(track)
-                            val localUrl = if (settings.autoReplaceUncensored && uncensored.isUncensored) {
-                                catalog.findWorkingAudioUrl(uncensored.uncensoredUrls)
+                            val candidateUrls = (uncensored.uncensoredUrls + track.uncensoredUrls).distinct()
+                            val shouldPreferUncensored = settings.autoReplaceUncensored &&
+                                (uncensored.isUncensored || candidateUrls.isNotEmpty())
+                            val localUrl = if (shouldPreferUncensored) {
+                                catalog.findWorkingAudioUrl(candidateUrls)
                             } else null
                             val originalId = track.originalYandexTrackId ?: id
                             val url = localUrl
                                 ?: auth.token?.let { api.resolveYandexAudioUrl(it, originalId, settings.audioQuality) }
                                 ?: throw IOException("Трек недоступен. Войдите в Яндекс ID или выберите другую запись")
                             Uri.parse(url).also {
-                                if (auth.uid == uid) audioUris.put(
+                                if (auth.uid == uid && (!shouldPreferUncensored || localUrl != null)) audioUris.put(
                                     id, uid, it, "${settings.autoReplaceUncensored}:${settings.audioQuality}"
                                 )
                             }
