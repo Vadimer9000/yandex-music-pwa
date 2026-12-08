@@ -710,28 +710,48 @@ class PlayerViewModel @JvmOverloads constructor(
             it.artistRefs.isEmpty() || it.albumRefs.isEmpty() }
         if (missing.isEmpty()) return
         metadataJob = viewModelScope.launch {
-            cancellableResult {
-                for (batch in missing.chunked(100)) {
-                    val tracks = api.getTracksByIds(token, batch.map { it.id })
-                    catalog.updateMetadata(tracks)
-                    val query = _state.value.catalogQuery
-                    val filtered = withContext(Dispatchers.Default) { localSearch(query) }
-                    val all = catalog.allTracks().map(::decorateTrack)
-                    _state.update { it.copy(catalogTracks = all,
-                        uncensoredList = if (it.catalogQuery == query) filtered.map(::decorateTrack) else it.uncensoredList) }
-                    val ctrl = mediaController
-                    val item = ctrl?.currentMediaItem
-                    if (ctrl != null && item != null && tracks.any { it.id == item.mediaId }) {
-                        catalog.get(item.mediaId)?.let { updated ->
-                            // Updating metadata with the same URI preserves the loaded source and position.
-                            val wave = item.mediaMetadata.extras?.getBoolean(WAVE_QUEUE) == true
-                            ctrl.replaceMediaItem(ctrl.currentMediaItemIndex,
-                                decorateTrack(item.toTrack().copy(title = updated.title, artists = updated.artists)
-                                    .withReferencesFrom(updated)).toMediaItem(wave))
+            for (batch in missing.chunked(100)) {
+                val ids = batch.map { it.id }
+                val tracks = try {
+                    api.getTracksByIds(token, ids)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: AuthenticationExpiredException) {
+                    reportError(e, e.message ?: "Сессия истекла")
+                    return@launch
+                } catch (_: Exception) {
+                    ids.chunked(25).flatMap { subIds ->
+                        try {
+                            api.getTracksByIds(token, subIds)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: AuthenticationExpiredException) {
+                            reportError(e, e.message ?: "Сессия истекла")
+                            return@launch
+                        } catch (_: Exception) {
+                            emptyList()
                         }
                     }
                 }
-            }.onFailure { reportError(it, "Часть метаданных недоступна. Сохранённый каталог можно слушать") }
+                if (tracks.isEmpty()) continue
+                catalog.updateMetadata(tracks)
+                val query = _state.value.catalogQuery
+                val filtered = withContext(Dispatchers.Default) { localSearch(query) }
+                val all = catalog.allTracks().map(::decorateTrack)
+                _state.update { it.copy(catalogTracks = all,
+                    uncensoredList = if (it.catalogQuery == query) filtered.map(::decorateTrack) else it.uncensoredList) }
+                val ctrl = mediaController
+                val item = ctrl?.currentMediaItem
+                if (ctrl != null && item != null && tracks.any { it.id == item.mediaId }) {
+                    catalog.get(item.mediaId)?.let { updated ->
+                        // Updating metadata with the same URI preserves the loaded source and position.
+                        val wave = item.mediaMetadata.extras?.getBoolean(WAVE_QUEUE) == true
+                        ctrl.replaceMediaItem(ctrl.currentMediaItemIndex,
+                            decorateTrack(item.toTrack().copy(title = updated.title, artists = updated.artists)
+                                .withReferencesFrom(updated)).toMediaItem(wave))
+                    }
+                }
+            }
         }
     }
 
