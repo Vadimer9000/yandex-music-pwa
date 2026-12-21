@@ -21,6 +21,7 @@ class UncensoredCatalog(
     private val client: OkHttpClient
 ) {
     private val cacheFile = File(context.filesDir, "uncensored_catalog_v2.json")
+    @Volatile private var loadedMtime: Long = 0L
     @Volatile private var records: Map<String, Track> = emptyMap()
     @Volatile private var sortedTracks: List<Track> = emptyList()
     @Volatile private var searchIndex: List<Pair<Track, String>> = emptyList()
@@ -144,8 +145,15 @@ class UncensoredCatalog(
                 ).withReferencesJson(obj)
             }
             publish(loaded)
+            loadedMtime = cacheFile.lastModified()
             records.size
         }.getOrDefault(0)
+    }
+
+    fun reloadIfChanged(): Boolean {
+        val mtime = cacheFile.lastModified()
+        if (mtime <= 0L || (records.isNotEmpty() && mtime == loadedMtime)) return false
+        return loadFromDisk() > 0
     }
 
     suspend fun refreshFromGitHub(): Int = withContext(Dispatchers.IO) {
@@ -314,6 +322,7 @@ class UncensoredCatalog(
         try {
             stream.write(arr.toString().toByteArray(Charsets.UTF_8))
             file.finishWrite(stream)
+            loadedMtime = cacheFile.lastModified()
         } catch (e: Exception) {
             file.failWrite(stream)
             throw e

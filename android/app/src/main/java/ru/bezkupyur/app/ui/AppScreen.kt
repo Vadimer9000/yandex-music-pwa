@@ -450,7 +450,11 @@ private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache
                     try { context.startActivity(intent) }
                     catch (_: ActivityNotFoundException) { Toast.makeText(context, "Эквалайзер не найден", Toast.LENGTH_SHORT).show() }
                 }
-                SettingsSwitchRow("Автозапуск Bluetooth", state.settings.autoPlayBluetooth) {
+                SettingsSwitchRow(
+                    title = "Автозапуск Bluetooth",
+                    checked = state.settings.autoPlayBluetooth,
+                    subtitle = "Возобновлять последний трек при подключении наушников"
+                ) {
                     vm.updateSettings(state.settings.copy(autoPlayBluetooth = it))
                 }
                 SettingsSwitchRow("Встряхивание для Волны", state.settings.shakeForWave) {
@@ -481,7 +485,12 @@ private fun SettingsScreen(state: MainUiState, vm: PlayerViewModel, onClearCache
                     state.account?.displayName ?: "Войти в Яндекс ID",
                     state.account?.login?.takeIf(String::isNotBlank) ?: "Синхронизация и персональная Волна"
                 ) { onOpenAccount() }
-                Text("Версия 2.1.0", Modifier.fillMaxWidth().padding(top = 8.dp), color = Muted,
+                val appVersion = remember(context) {
+                    runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                    }.getOrNull().orEmpty().ifBlank { "2.2.2" }
+                }
+                Text("Версия $appVersion", Modifier.fillMaxWidth().padding(top = 8.dp), color = Muted,
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -496,9 +505,19 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SettingsSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+private fun SettingsSwitchRow(
+    title: String,
+    checked: Boolean,
+    subtitle: String? = null,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -1414,7 +1433,7 @@ private fun CollectionHeader(title: String, coverUrl: String?, tracks: List<Trac
             Button(onClick = { vm.playQueue(tracks, 0) }, enabled = tracks.isNotEmpty()) {
                 Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)); Text("Слушать")
             }
-            OutlinedButton(onClick = { tracks.forEach { vm.downloadTrack(it) } },
+            OutlinedButton(onClick = { vm.downloadTracks(tracks) },
                 enabled = tracks.any { track -> track.id !in state.downloadingIds &&
                     state.offlineTracks.none { it.id == track.id } }) {
                 Icon(Icons.Default.CloudDownload, null, Modifier.size(18.dp)); Text("Скачать")
@@ -1617,8 +1636,13 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
                 click = { artists.firstOrNull()?.let(onArtist) }, enabled = artists.isNotEmpty())
             action("Перейти к альбому", Icons.Default.Album,
                 click = { onAlbum(track.albumRefs.first()) }, enabled = track.albumRefs.isNotEmpty())
-            action(if (state.likedTracks.any { it.id == track.id } || track.isLiked) "Убрать из любимых" else "Добавить в любимые", Icons.Default.Favorite) {
-                if (state.account != null) vm.toggleLike(track)
+            val isDownloaded = track.isDownloaded || state.offlineTracks.any { it.id == track.id }
+            action(
+                if (state.likedTracks.any { it.id == track.id } || track.isLiked) "Убрать из любимых" else "Добавить в любимые",
+                Icons.Default.Favorite,
+                enabled = state.account != null
+            ) {
+                vm.toggleLike(track)
             }
             action("Поделиться", Icons.Default.Share) {
                 val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "https://music.yandex.ru/track/${track.originalYandexTrackId ?: track.id}") }
@@ -1628,7 +1652,7 @@ private fun TrackActionSheet(track: Track, state: MainUiState, vm: PlayerViewMod
             action("Играть следующим", Icons.Default.SkipNext) { vm.enqueue(track, playNext = true) }
             action("Моя волна по треку", Icons.Default.GraphicEq) { vm.startTrackWave(track) }
             action("Текст песни", Icons.Default.Description) { onLyrics() }
-            action(if (track.isDownloaded) "Удалить офлайн" else "Скачать офлайн", Icons.Default.CloudDownload) { onDownload() }
+            action(if (isDownloaded) "Удалить офлайн" else "Скачать офлайн", Icons.Default.CloudDownload) { onDownload() }
             if (track.isUncensored) action("Информация о версии", Icons.Default.Info) { onSource() }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("Закрыть") }
         }

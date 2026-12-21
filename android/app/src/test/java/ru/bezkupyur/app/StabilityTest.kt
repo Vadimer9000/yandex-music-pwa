@@ -876,4 +876,83 @@ class StabilityTest {
         assertEquals("Исполнитель", found.single().artists)
     }
 
+    @Test fun lastPlaybackStorePersistsQueueWindowAndClears() {
+        val files = temp.newFolder()
+        val context = object : ContextWrapper(app) {
+            override fun getFilesDir() = files
+            override fun getApplicationContext() = this
+        }
+        val store = LastPlaybackStore(context)
+        assertNull(store.load())
+        val queue = (1..120).map {
+            Track(
+                id = it.toString(),
+                title = "Track $it",
+                artists = "Artist $it",
+                durationMs = it * 1000L,
+                originalYandexTrackId = (1000 + it).toString(),
+                artistRefs = listOf(ArtistRef(id = it.toString(), name = "Artist $it"))
+            )
+        }
+        store.save(queue, currentIndex = 80, positionMs = 45_000L, source = "Альбом", isWaveQueue = true)
+        val restored = store.load()!!
+        assertEquals(100, restored.queue.size)
+        assertEquals("81", restored.currentTrack?.id)
+        assertEquals(45_000L, restored.positionMs)
+        assertEquals("Альбом", restored.source)
+        assertTrue(restored.isWaveQueue)
+        assertEquals("81", restored.currentTrack?.artistRefs?.single()?.id)
+        store.clear()
+        assertNull(store.load())
+    }
+
+    @Test fun logoutClearsCurrentTrackQueueAndLastPlayback() = runBlocking {
+        val store = LastPlaybackStore(app)
+        val track = Track("42", "Last Song", "Artist")
+        store.save(listOf(track), 0, 12_000L, source = "Моя волна", isWaveQueue = true)
+        val vm = model()
+        vm.playQueue(listOf(track), 0, source = "Моя волна")
+        assertEquals("42", vm.state.value.currentTrack?.id)
+        vm.logout()
+        assertNull(vm.state.value.currentTrack)
+        assertTrue(vm.state.value.currentQueue.isEmpty())
+        assertTrue(vm.state.value.historyTracks.isEmpty())
+        assertNull(store.load())
+    }
+
+    @Test fun waveFeedbackSanitizesNonFiniteSeconds() {
+        val nanJson = org.json.JSONObject(WaveRotor.feedback("skip", "123", Double.NaN, 100L))
+        assertEquals(0.0, nanJson.getDouble("totalPlayedSeconds"), 0.0001)
+        val infJson = org.json.JSONObject(WaveRotor.feedback("trackFinished", "123", Double.POSITIVE_INFINITY, 100L))
+        assertEquals(0.0, infJson.getDouble("totalPlayedSeconds"), 0.0001)
+    }
+
+    @Test fun jsonNullFieldsDoNotBecomeLiteralNull() = runBlocking {
+        val api = YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/'))
+        server.enqueue(MockResponse().setBody("""{"result":{"batchId":null,"sequence":[{"track":{
+            "id":"12","title":"Song","version":null,"coverUri":null,"artists":[{"id":7,"name":null}]
+        }}]}}"""))
+        val batch = api.getWave("token", "user:onyourwave")
+        assertNull(batch.batchId)
+        val track = batch.tracks.single()
+        assertEquals("Song", track.title)
+        assertNull(track.coverUrl)
+        assertEquals("Неизвестный исполнитель", track.artists)
+        assertTrue(track.artistRefs.isEmpty())
+    }
+
+    @Test fun offlineStoreAcceptsFlacAndM4aHeaders() = runBlocking {
+        val store = store()
+        val flac = ByteArray(2048).also { "fLaC".toByteArray().copyInto(it) }
+        val m4a = ByteArray(2048).also {
+            byteArrayOf(0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20).copyInto(it)
+        }
+        server.enqueue(MockResponse().setHeader("Content-Type", "audio/flac").setBody(Buffer().write(flac)))
+        server.enqueue(MockResponse().setHeader("Content-Type", "audio/mp4").setBody(Buffer().write(m4a)))
+        store.downloadTrack(Track("flac1", "FLAC", "Artist"), server.url("/a.flac").toString())
+        store.downloadTrack(Track("m4a1", "M4A", "Artist"), server.url("/a.m4a").toString())
+        assertTrue(store.isDownloaded("flac1"))
+        assertTrue(store.isDownloaded("m4a1"))
+    }
+
 }

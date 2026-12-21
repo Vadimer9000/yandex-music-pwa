@@ -11,9 +11,10 @@ import ru.bezkupyur.app.data.referencesJson
 import ru.bezkupyur.app.data.withReferencesJson
 
 internal const val WAVE_QUEUE = "wave_queue"
+internal const val PLAYBACK_SOURCE = "playback_source"
 private const val AUDIO_URLS = "audio_urls"
 
-internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Builder()
+internal fun Track.toMediaItem(wave: Boolean = false, source: String? = null): MediaItem = MediaItem.Builder()
     .setMediaId(id)
     .setUri(Uri.Builder().scheme("bezkupyur").authority("track").appendPath(id).build())
     .setMediaMetadata(MediaMetadata.Builder()
@@ -23,6 +24,7 @@ internal fun Track.toMediaItem(wave: Boolean = false): MediaItem = MediaItem.Bui
         .apply { coverUrl?.let { setArtworkUri(Uri.parse(it)) } }
         .setExtras(Bundle().apply {
             putBoolean(WAVE_QUEUE, wave)
+            if (!source.isNullOrBlank()) putString(PLAYBACK_SOURCE, source)
             putString("track_references", referencesJson().toString())
             putString("original_yandex_id", originalYandexTrackId)
             putString("rotor_batch_id", rotorBatchId)

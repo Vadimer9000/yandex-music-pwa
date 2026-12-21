@@ -191,6 +191,15 @@ fun YandexAuthDialog(
     }
 }
 
+internal fun clearWebAuthCookies() {
+    runCatching {
+        CookieManager.getInstance().apply {
+            removeAllCookies(null)
+            flush()
+        }
+    }
+}
+
 // OAuth callbacks can be reported by several WebView hooks; submission is guarded above.
 internal fun extractOAuthToken(url: String): String? = runCatching {
     val uri = Uri.parse(url)

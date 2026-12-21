@@ -28,9 +28,10 @@ object WaveRotor {
     fun feedback(type: String, trackId: String? = null, seconds: Double = 0.0, timestamp: Long = System.currentTimeMillis() / 1000): String {
         require(type in listOf("radioStarted", "trackStarted", "trackFinished", "skip", "like", "dislike"))
         require(trackId == null || trackId.all { it.isDigit() || it == ':' })
+        val safeSeconds = if (seconds.isFinite()) seconds.coerceAtLeast(0.0) else 0.0
         return "{\"type\":\"$type\",\"timestamp\":$timestamp" +
             (trackId?.let { ",\"trackId\":\"$it\"" } ?: "") +
-            (if (type == "skip" || type == "trackFinished") ",\"totalPlayedSeconds\":${seconds.coerceAtLeast(0.0)}" else "") + "}"
+            (if (type == "skip" || type == "trackFinished") ",\"totalPlayedSeconds\":$safeSeconds" else "") + "}"
     }
     fun settingsJson(settings: WaveSettings): String =
         "{\"diversity\":\"${settings.diversity}\",\"moodEnergy\":\"${settings.moodEnergy}\",\"language\":\"${settings.language}\"}"

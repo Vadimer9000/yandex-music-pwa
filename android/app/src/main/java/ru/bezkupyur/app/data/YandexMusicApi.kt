@@ -96,11 +96,13 @@ class YandexMusicApi(
     suspend fun getAccountStatus(token: String): AccountInfo {
         val json = getJson("$baseUrl/account/status", token).getJSONObject("result")
         val account = json.getJSONObject("account")
-        val uid = account.optLong("uid").toString()
-        val login = account.optString("login", "")
-        val display = account.optString("displayName", "").ifBlank {
-            account.optString("fullName", "").ifBlank { login.ifBlank { "Яндекс ID" } }
-        }
+        val rawUid = account.optLong("uid", -1L)
+        check(rawUid > 0L) { "Некорректный ответ аккаунта: отсутствует uid" }
+        val uid = rawUid.toString()
+        val login = account.optNonBlankString("login").orEmpty()
+        val display = account.optNonBlankString("displayName")
+            ?: account.optNonBlankString("fullName")
+            ?: login.ifBlank { "Яндекс ID" }
         val plusObj = json.optJSONObject("plus")
         val hasPlus = plusObj?.optBoolean("hasPlus", false) ?: false
         return AccountInfo(uid = uid, login = login, displayName = display, hasPlus = hasPlus)
@@ -111,7 +113,7 @@ class YandexMusicApi(
 
     suspend fun getWave(token: String, station: String, queue: String? = null): WaveBatch {
         val result = getJson(WaveRotor.tracksUrl(baseUrl, station, queue), token).getJSONObject("result")
-        val batchId = result.optString("batchId").takeIf { it.isNotBlank() }
+        val batchId = result.optNonBlankString("batchId")
         val seq = result.optJSONArray("sequence") ?: return WaveBatch(batchId, emptyList())
         val tracks = (0 until seq.length()).mapNotNull { i ->
             seq.optJSONObject(i)?.optJSONObject("track")?.let(::parseTrack)?.let {
@@ -199,11 +201,10 @@ class YandexMusicApi(
             val obj = arr.optJSONObject(i) ?: continue
             val kind = obj.optInt("kind", -1)
             if (kind < 0) continue
-            val title = obj.optString("title", "Плейлист")
+            val title = obj.optNonBlankString("title") ?: "Плейлист"
             val count = obj.optInt("trackCount", 0)
-            val coverUri = obj.optJSONObject("cover")?.optString("uri")
-                ?.takeIf { it.isNotBlank() }
-                ?: obj.optString("ogImage").takeIf { it.isNotBlank() }
+            val coverUri = obj.optJSONObject("cover")?.optNonBlankString("uri")
+                ?: obj.optNonBlankString("ogImage")
             out.add(
                 PlaylistItem(
                     uid = obj.optLong("uid", uid.toLongOrNull() ?: 0L).toString(),
@@ -322,13 +323,13 @@ class YandexMusicApi(
     }
 
     private fun parseSearchArtist(obj: JSONObject, likedIds: Set<String> = emptySet()): SearchArtist? {
-        val id = obj.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return null
-        val name = obj.optString("name").takeIf(String::isNotBlank) ?: return null
-        val cover = obj.optJSONObject("cover")?.optString("uri")?.takeIf(String::isNotBlank)
-            ?: obj.optString("coverUri").takeIf(String::isNotBlank)
-            ?: obj.optString("ogImage").takeIf(String::isNotBlank)
-        val description = obj.optJSONObject("description")?.optString("text")
-            ?.takeIf(String::isNotBlank) ?: obj.optString("description").takeIf(String::isNotBlank)
+        val id = obj.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return null
+        val name = obj.optNonBlankString("name") ?: return null
+        val cover = obj.optJSONObject("cover")?.optNonBlankString("uri")
+            ?: obj.optNonBlankString("coverUri")
+            ?: obj.optNonBlankString("ogImage")
+        val description = obj.optJSONObject("description")?.optNonBlankString("text")
+            ?: obj.optNonBlankString("description")
         val counts = obj.optJSONObject("counts")
         return SearchArtist(
             ref = ArtistRef(id = id, name = name),
@@ -367,29 +368,29 @@ class YandexMusicApi(
     }
 
     private fun parseSearchAlbum(obj: JSONObject, likedIds: Set<String> = emptySet()): SearchAlbum? {
-        val id = obj.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return null
-        val title = obj.optString("title").takeIf(String::isNotBlank) ?: return null
+        val id = obj.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return null
+        val title = obj.optNonBlankString("title") ?: return null
         val artists = obj.optJSONArray("artists")?.let { array ->
             (0 until array.length()).mapNotNull { index ->
                 val artist = array.optJSONObject(index) ?: return@mapNotNull null
-                val artistId = artist.opt("id")?.toString()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-                val artistName = artist.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val artistId = artist.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return@mapNotNull null
+                val artistName = artist.optNonBlankString("name") ?: return@mapNotNull null
                 ArtistRef(id = artistId, name = artistName)
             }
         }.orEmpty()
-        val cover = obj.optString("coverUri").takeIf(String::isNotBlank)
-            ?: obj.optJSONObject("cover")?.optString("uri")?.takeIf(String::isNotBlank)
-            ?: obj.optString("ogImage").takeIf(String::isNotBlank)
+        val cover = obj.optNonBlankString("coverUri")
+            ?: obj.optJSONObject("cover")?.optNonBlankString("uri")
+            ?: obj.optNonBlankString("ogImage")
         val year = obj.optInt("year", 0).takeIf { it > 0 }
-        val type = obj.optString("type").takeIf(String::isNotBlank)
+        val type = obj.optNonBlankString("type")
         return SearchAlbum(
             ref = AlbumRef(id = id, title = title),
             artists = artists,
             coverUrl = formatCover(cover),
             year = year,
             type = type,
-            releaseDate = obj.optString("releaseDate").takeIf(String::isNotBlank),
-            genre = obj.optString("genre").takeIf(String::isNotBlank),
+            releaseDate = obj.optNonBlankString("releaseDate"),
+            genre = obj.optNonBlankString("genre"),
             trackCount = obj.optInt("trackCount", -1).takeIf { it >= 0 }
                 ?: obj.optInt("tracksCount", -1).takeIf { it >= 0 },
             isCompilation = obj.optBoolean("isCompilation", false),
@@ -469,8 +470,16 @@ class YandexMusicApi(
             .getJSONObject("result")
         val array = result.optJSONArray("albums") ?: JSONArray()
         val albums = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let { album -> parseSearchAlbum(album, likedAlbumIds) } }
-        val total = result.optJSONObject("pager")?.optInt("total", -1)?.takeIf { it >= 0 }
-        return SearchPage(albums, page, total, if (total != null) (page + 1) * 20 < total else array.length() == 20)
+        val pager = result.optJSONObject("pager")
+        val total = pager?.optInt("total", -1)?.takeIf { it >= 0 }
+        val perPage = pager?.optInt("perPage", -1)?.takeIf { it > 0 } ?: 20
+        val hasMore = when {
+            pager?.has("hasNextPage") == true -> pager.optBoolean("hasNextPage")
+            pager?.has("hasMore") == true -> pager.optBoolean("hasMore")
+            total != null -> (page + 1) * perPage < total
+            else -> array.length() >= perPage
+        }
+        return SearchPage(albums, page, total, hasMore)
     }
 
     suspend fun setLike(token: String, uid: String, trackId: String, like: Boolean): Boolean {
@@ -544,13 +553,19 @@ class YandexMusicApi(
         val downloadInfoUrl = streams.firstOrNull { it.first == selectedBitrate }?.second
             ?: throw IllegalStateException("Поток mp3 не найден")
         val sep = if ('?' in downloadInfoUrl) "&" else "?"
-        val xmlJson = getJson("${downloadInfoUrl}${sep}format=json", token)
+        val apiHost = runCatching { baseUrl.toHttpUrl().host }.getOrNull()
+        val downloadHost = runCatching { downloadInfoUrl.toHttpUrl().host }.getOrNull()
+        val xmlJson = getJson(
+            "${downloadInfoUrl}${sep}format=json",
+            token.takeIf { apiHost != null && apiHost.equals(downloadHost, ignoreCase = true) }
+        )
         val host = xmlJson.getString("host")
         val path = xmlJson.getString("path")
         val ts = xmlJson.getString("ts")
         val s = xmlJson.getString("s")
-        val sign = md5(SIGN_SALT + path.removePrefix("/") + s)
-        return "https://$host/get-mp3/$sign/$ts$path"
+        val normalizedPath = if (path.startsWith("/")) path else "/$path"
+        val sign = md5(SIGN_SALT + normalizedPath.removePrefix("/") + s)
+        return "https://$host/get-mp3/$sign/$ts$normalizedPath"
     }
 
     private fun md5(input: String): String {
@@ -559,24 +574,24 @@ class YandexMusicApi(
     }
 
     private fun parseTrack(obj: JSONObject, likedSet: Set<String> = emptySet()): Track? {
-        val id = obj.opt("id")?.toString()?.takeIf { it.isNotBlank() } ?: return null
-        val title = obj.optString("title", "Без названия")
-        val version = obj.optString("version", "").takeIf { it.isNotBlank() }
+        val id = obj.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return null
+        val title = obj.optNonBlankString("title") ?: "Без названия"
+        val version = obj.optNonBlankString("version")
         val fullTitle = if (version != null) "$title ($version)" else title
         val artistsArr = obj.optJSONArray("artists") ?: JSONArray()
         val artists = (0 until artistsArr.length())
-            .mapNotNull { artistsArr.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+            .mapNotNull { artistsArr.optJSONObject(it)?.optNonBlankString("name") }
             .joinToString(", ")
             .ifBlank { "Неизвестный исполнитель" }
         val durationMs = obj.optLong("durationMs", 0L)
-        val coverUri = obj.optString("coverUri").takeIf { it.isNotBlank() }
-            ?: obj.optJSONArray("albums")?.optJSONObject(0)?.optString("coverUri")?.takeIf { it.isNotBlank() }
+        val coverUri = obj.optNonBlankString("coverUri")
+            ?: obj.optJSONArray("albums")?.optJSONObject(0)?.optNonBlankString("coverUri")
         val artistRefs = parseArtistRefs(artistsArr)
         val albumRefs = obj.optJSONArray("albums")?.let { albums ->
             (0 until albums.length()).mapNotNull { index ->
                 val album = albums.optJSONObject(index) ?: return@mapNotNull null
                 val albumId = album.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return@mapNotNull null
-                val albumTitle = album.optString("title").takeIf(String::isNotBlank) ?: "Альбом"
+                val albumTitle = album.optNonBlankString("title") ?: "Альбом"
                 AlbumRef(id = albumId, title = albumTitle)
             }
         }.orEmpty()
@@ -596,7 +611,7 @@ class YandexMusicApi(
         (0 until array.length()).mapNotNull { index ->
             val artist = array.optJSONObject(index) ?: return@mapNotNull null
             val id = artist.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return@mapNotNull null
-            val name = artist.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val name = artist.optNonBlankString("name") ?: return@mapNotNull null
             ArtistRef(id = id, name = name)
         }
 

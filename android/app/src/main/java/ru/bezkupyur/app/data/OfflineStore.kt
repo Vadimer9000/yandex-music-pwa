@@ -45,19 +45,19 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
             val arr = JSONArray(indexFile.openRead().bufferedReader().use { it.readText() })
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                val id = obj.optString("id")
+                val id = obj.optNonBlankString("id") ?: return@mapNotNull null
                 if (!isDownloaded(id)) return@mapNotNull null
                 Track(
                     id = id,
-                    title = obj.optString("title", "Без названия"),
-                    artists = obj.optString("artists", ""),
+                    title = obj.optNonBlankString("title") ?: "Без названия",
+                    artists = obj.optNonBlankString("artists").orEmpty(),
                     durationMs = obj.optLong("durationMs", 0L),
-                    coverUrl = obj.optString("coverUrl").takeIf { it.isNotBlank() },
+                    coverUrl = obj.optNonBlankString("coverUrl"),
                     isUncensored = obj.optBoolean("isUncensored", false),
                     isDownloaded = true,
-                    sourceTag = obj.optString("sourceTag", "Офлайн"),
+                    sourceTag = obj.optNonBlankString("sourceTag") ?: "Офлайн",
                     catalogAddedAtMs = obj.optLong("catalogAddedAtMs", 0L),
-                    originalYandexTrackId = obj.optString("originalYandexTrackId").takeIf { it.isNotBlank() }
+                    originalYandexTrackId = obj.optNonBlankString("originalYandexTrackId")
                 ).withReferencesJson(obj)
             }
         }.getOrDefault(emptyList())
@@ -70,8 +70,12 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
                 // Recover a crash between committing the audio file and committing its index.
                 synchronized(lock) {
                     val known = getDownloadedTracks()
-                    if (known.none { it.id == track.id }) writeIndex(listOf(track.copy(isDownloaded = true)) + known)
-                    else writeIndex(known.map { it.withReferencesFrom(track) })
+                    if (known.none { it.id == track.id }) {
+                        writeIndex(listOf(track.copy(isDownloaded = true)) + known)
+                    } else {
+                        val updated = known.map { it.withReferencesFrom(track) }
+                        if (updated != known) writeIndex(updated)
+                    }
                 }
                 return@withLock target
             }
@@ -79,9 +83,11 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
             try {
                 val req = Request.Builder().url(requireNotNull(audioUrl) { "Нет доступного источника аудио" }).get().build()
                 val coroutineContext = currentCoroutineContext()
+                var downloadedContentType: String? = null
                 tmp.outputStream().use { out ->
                     client.newCall(req).readResponse { resp ->
                         check(resp.isSuccessful) { "Ошибка загрузки: ${resp.code}" }
+                        downloadedContentType = resp.header("Content-Type")
                         val body = resp.body ?: error("Пустой ответ")
                         check(body.contentLength() <= MAX_AUDIO_BYTES) { "Файл слишком большой" }
                         body.byteStream().use { input ->
@@ -99,10 +105,14 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
                         }
                     }
                 }
-                val header = tmp.inputStream().use { input -> ByteArray(3).also { input.read(it) } }
-                val mp3 = header.contentEquals(byteArrayOf(73, 68, 51)) ||
-                    (header[0].toInt() and 0xff == 0xff && header[1].toInt() and 0xe0 == 0xe0)
-                check(tmp.length() > 1024 && mp3) { "Источник вернул некорректный аудиофайл" }
+                val contentType = tmp.inputStream().use { input ->
+                    ByteArray(16).let { buf ->
+                        val n = input.read(buf)
+                        if (n > 0) buf.copyOf(n) else ByteArray(0)
+                    }
+                }
+                val validAudio = tmp.length() > 1024 && isSupportedAudioHeader(contentType, downloadedContentType)
+                check(validAudio) { "Источник вернул некорректный аудиофайл" }
                 val measured = runCatching {
                     val retriever = MediaMetadataRetriever()
                     try {
@@ -171,6 +181,23 @@ class OfflineStore(context: Context, private val client: OkHttpClient) {
             indexFile.failWrite(stream)
             throw e
         }
+    }
+
+    private fun isSupportedAudioHeader(bytes: ByteArray, contentType: String?): Boolean {
+        if (bytes.isEmpty()) return false
+        val ct = contentType?.substringBefore(';')?.trim()?.lowercase(java.util.Locale.ROOT)
+        if (ct != null && (ct.startsWith("text/") || ct == "application/json" || ct == "application/xml")) {
+            return false
+        }
+        val prefix = bytes.copyOfRange(0, minOf(bytes.size, 16)).toString(Charsets.ISO_8859_1).trimStart()
+        if (prefix.startsWith("<") || prefix.startsWith("{")) return false
+        val hasMagic = (bytes.size >= 3 && bytes[0] == 0x49.toByte() && bytes[1] == 0x44.toByte() && bytes[2] == 0x33.toByte()) ||
+            (bytes.size >= 2 && (bytes[0].toInt() and 0xff) == 0xff && (bytes[1].toInt() and 0xe0) == 0xe0) ||
+            (bytes.size >= 4 && bytes[0] == 0x4f.toByte() && bytes[1] == 0x67.toByte() && bytes[2] == 0x67.toByte() && bytes[3] == 0x53.toByte()) ||
+            (bytes.size >= 4 && bytes[0] == 0x66.toByte() && bytes[1] == 0x4c.toByte() && bytes[2] == 0x61.toByte() && bytes[3] == 0x43.toByte()) ||
+            (bytes.size >= 4 && bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte()) ||
+            (bytes.size >= 8 && bytes[4] == 0x66.toByte() && bytes[5] == 0x74.toByte() && bytes[6] == 0x79.toByte() && bytes[7] == 0x70.toByte())
+        return hasMagic || ct?.startsWith("audio/") == true
     }
 
     companion object {

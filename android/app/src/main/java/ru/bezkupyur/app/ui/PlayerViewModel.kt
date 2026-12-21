@@ -3,12 +3,9 @@ package ru.bezkupyur.app.ui
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
-import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -37,13 +34,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import ru.bezkupyur.app.data.WaveStation
 import ru.bezkupyur.app.data.WaveSettings
 import ru.bezkupyur.app.data.WaveRotor
 import ru.bezkupyur.app.data.AccountInfo
 import ru.bezkupyur.app.data.ArtistRef
 import ru.bezkupyur.app.data.AuthStore
+import ru.bezkupyur.app.data.LastPlaybackStore
 import ru.bezkupyur.app.data.OfflineStore
 import ru.bezkupyur.app.data.PlaylistItem
 import ru.bezkupyur.app.data.SearchArtist
@@ -69,6 +69,7 @@ import ru.bezkupyur.app.player.PlaybackService
 import ru.bezkupyur.app.player.toMediaItem
 import ru.bezkupyur.app.player.toTrack
 import ru.bezkupyur.app.player.withPlayNextRequest
+import ru.bezkupyur.app.player.PLAYBACK_SOURCE
 import ru.bezkupyur.app.player.WAVE_QUEUE
 import ru.bezkupyur.app.data.DurationCache
 import ru.bezkupyur.app.data.AuthenticationExpiredException
@@ -187,6 +188,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val recoveredReferences = mutableMapOf<String, Track>()
     private val authStore = AuthStore(application)
     private val settingsStore = SettingsStore(application)
+    private val lastPlaybackStore = LastPlaybackStore(application)
     private val catalog = UncensoredCatalog(application, api.client)
     private val offlineStore = OfflineStore(application, api.client)
 
@@ -212,8 +214,10 @@ class PlayerViewModel @JvmOverloads constructor(
     private var authJob: Job? = null
     private var catalogJob: Job? = null
     private val downloadJobs = mutableSetOf<Job>()
+    private val downloadSemaphore = Semaphore(3)
     private val autoDownloadMutex = Mutex()
     private var downloadedIds: Set<String> = emptySet()
+    private var offlineByCanonicalId: Map<String, Track> = emptyMap()
     private var sharedJob: Job? = null
     private var pendingMusicLink: YandexMusicLink? = null
     private var wavePlaying: Track? = null
@@ -237,7 +241,6 @@ class PlayerViewModel @JvmOverloads constructor(
 
 
     private var autoPlayBluetoothDone = false
-    private var audioDeviceCallback: AudioDeviceCallback? = null
 
     private fun isBluetoothHeadphones(device: AudioDeviceInfo): Boolean =
         isBluetoothHeadphoneDeviceType(device.type)
@@ -252,51 +255,36 @@ class PlayerViewModel @JvmOverloads constructor(
         val current = _state.value
         if (!current.settings.autoPlayBluetooth || current.isPlaying || current.isLoadingTrack) return
         if (!isBluetoothAudioConnected()) return
-        when {
-            current.currentTrack != null && mediaController != null -> {
-                mediaController?.let { ctrl ->
-                    autoPlayBluetoothDone = true
-                    if (ctrl.playbackState == Player.STATE_IDLE) ctrl.prepare()
-                    ctrl.play()
-                }
-            }
-            current.waveTracks.isNotEmpty() -> {
-                autoPlayBluetoothDone = true
-                playQueue(current.waveTracks, 0)
-            }
-            current.account == null || current.settings.offlineMode -> {
-                when {
-                    current.offlineTracks.isNotEmpty() -> {
-                        autoPlayBluetoothDone = true
-                        playQueue(current.offlineTracks, 0, source = "Офлайн")
-                    }
-                    current.catalogTracks.isNotEmpty() -> {
-                        autoPlayBluetoothDone = true
-                        playQueue(current.catalogTracks, 0, source = "Без купюр")
-                    }
-                }
-            }
+        val ctrl = mediaController ?: return
+        if (ctrl.currentMediaItem != null) {
+            autoPlayBluetoothDone = true
+            if (ctrl.playbackState == Player.STATE_IDLE) ctrl.prepare()
+            ctrl.play()
+            return
         }
+        val saved = lastPlaybackStore.load() ?: return
+        val playable = if (current.settings.offlineMode) {
+            val selected = saved.currentTrack ?: return
+            if (!offlineStore.isDownloaded(selected.id)) return
+            val filtered = saved.queue.filter { offlineStore.isDownloaded(it.id) }
+            val index = saved.queue.take(saved.currentIndex).count { offlineStore.isDownloaded(it.id) }
+            if (filtered.isEmpty() || index !in filtered.indices) return
+            saved.copy(queue = filtered, currentIndex = index)
+        } else saved
+        autoPlayBluetoothDone = true
+        ctrl.setMediaItems(
+            playable.queue.map { decorateTrack(it).toMediaItem(playable.isWaveQueue, playable.source) },
+            playable.currentIndex,
+            playable.positionMs
+        )
+        ctrl.prepare()
+        ctrl.play()
+        syncControllerQueue(ctrl)
     }
 
-    private fun registerBluetoothAudioCallback() {
-        val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val cb = object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-                if (addedDevices.any(::isBluetoothHeadphones)) {
-                    autoPlayBluetoothDone = false
-                    maybeAutoPlayBluetooth()
-                }
-            }
-
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-                if (removedDevices.any(::isBluetoothHeadphones) && !isBluetoothAudioConnected()) {
-                    autoPlayBluetoothDone = false
-                }
-            }
-        }
-        audioDeviceCallback = cb
-        am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+    private fun indexOfflineTracks(tracks: List<Track>) {
+        downloadedIds = tracks.map { it.id }.toSet()
+        offlineByCanonicalId = tracks.associateBy(::canonicalTrackId)
     }
 
     init {
@@ -307,7 +295,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 catalog.loadFromDisk()
                 Triple(catalog.allTracks(), offlineStore.getDownloadedTracks(), offlineStore.totalBytes())
             }
-            downloadedIds = cached.second.map { it.id }.toSet()
+            indexOfflineTracks(cached.second)
             val loaded = cached.first.map(::decorateTrack)
             _state.update { it.copy(uncensoredCount = catalog.size, catalogTracks = loaded,
                 uncensoredSourceCount = catalog.activeSourceCount, offlineBytes = cached.third,
@@ -315,10 +303,8 @@ class PlayerViewModel @JvmOverloads constructor(
                 offlineTracks = cached.second.map(::decorateTrack)) }
             if (_state.value.catalogQuery.isNotBlank()) filterCatalog(_state.value.catalogQuery)
             if (autoStart && !_state.value.settings.offlineMode) refreshCatalog()
-            maybeAutoPlayBluetooth()
         }
         if (autoStart) {
-            registerBluetoothAudioCallback()
             connectMediaController()
             if (!_state.value.settings.offlineMode) restoreAccount()
             startProgressTicker()
@@ -398,16 +384,20 @@ class PlayerViewModel @JvmOverloads constructor(
         val history = if (current != null && current.id != old.currentTrack?.id)
             (listOf(current) + old.historyTracks.filterNot { it.id == current.id }).take(50)
         else old.historyTracks
+        val isWave = ctrl.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true
+        val restoredSource = ctrl.currentMediaItem?.mediaMetadata?.extras?.getString(PLAYBACK_SOURCE)
+            ?.takeIf(String::isNotBlank)
         _progress.value = PlaybackProgress(ctrl.currentPosition.coerceAtLeast(0),
             ctrl.duration.takeIf { it > 0 } ?: current?.durationMs ?: 0)
         _state.update { it.copy(currentQueue = queue, currentIndex = if (queue.isEmpty()) -1 else ctrl.currentMediaItemIndex,
-            isWaveQueue = ctrl.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true,
+            isWaveQueue = isWave,
+            playbackSource = restoredSource ?: it.playbackSource,
             currentTrack = current, positionMs = ctrl.currentPosition.coerceAtLeast(0),
             durationMs = ctrl.duration.takeIf { d -> d > 0 } ?: current?.durationMs ?: 0,
             isPlaying = ctrl.isPlaying, isLoadingTrack = ctrl.playbackState == Player.STATE_BUFFERING,
             hasNextTrack = ctrl.hasNextMediaItem(), hasPreviousTrack = ctrl.hasPreviousMediaItem(),
             shuffleEnabled = ctrl.shuffleModeEnabled, repeatMode = ctrl.repeatMode, historyTracks = history,
-            waveTracks = if (ctrl.currentMediaItem?.mediaMetadata?.extras?.getBoolean(WAVE_QUEUE) == true) queue else it.waveTracks) }
+            waveTracks = if (isWave) queue else it.waveTracks) }
         restoreCurrentReferences(current)
     }
 
@@ -441,7 +431,10 @@ class PlayerViewModel @JvmOverloads constructor(
                         val updated = queued.withReferencesFrom(restored)
                         if (updated != queued) ctrl.replaceMediaItem(index,
                             item.buildUpon().setMediaMetadata(
-                                updated.toMediaItem(item.mediaMetadata.extras?.getBoolean(WAVE_QUEUE) == true).mediaMetadata).build())
+                                updated.toMediaItem(
+                                    item.mediaMetadata.extras?.getBoolean(WAVE_QUEUE) == true,
+                                    item.mediaMetadata.extras?.getString(PLAYBACK_SOURCE)
+                                ).mediaMetadata).build())
                     }
                     syncControllerQueue(ctrl)
                 }
@@ -571,7 +564,7 @@ class PlayerViewModel @JvmOverloads constructor(
             val result = cancellableResult { withContext(Dispatchers.IO) { offlineStore.clearOfflineCache() } }
             val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks() }
             val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
-            downloadedIds = emptySet()
+            indexOfflineTracks(offline)
             _state.update { state -> state.copy(
                 offlineTracks = offline,
                 offlineBytes = offlineBytes,
@@ -602,13 +595,13 @@ class PlayerViewModel @JvmOverloads constructor(
             cancellableResult {
                 val info = api.getAccountStatus(clean)
                 authStore.saveAccount(clean, info)
-                pendingMusicLink?.let(::openMusicLink)
                 _state.update {
                     it.copy(
                         account = info,
                         statusMessage = "Вход выполнен: ${info.displayName}"
                     )
                 }
+                pendingMusicLink?.let(::openMusicLink)
                 hydrateCatalogMetadata()
                 restoreCurrentReferences(_state.value.currentTrack)
                 loadWave()
@@ -630,6 +623,8 @@ class PlayerViewModel @JvmOverloads constructor(
         metadataJob?.cancel()
         referenceJob?.cancel()
         referenceTrackId = null
+        lyricsJob?.cancel()
+        catalogSearchJob?.cancel()
         waveJob?.cancel()
         playlistJob?.cancel()
         searchJob?.cancel()
@@ -638,14 +633,22 @@ class PlayerViewModel @JvmOverloads constructor(
         playbackJob?.cancel()
         sharedJob?.cancel()
         pendingMusicLink = null
-        _state.update { it.copy(linkLoading = false) }
-        mediaController?.pause()
+        autoPlayBluetoothDone = false
+        recoveredReferences.clear()
+        lastPlaybackStore.clear()
+        clearWebAuthCookies()
+        mediaController?.let {
+            it.stop()
+            it.clearMediaItems()
+        }
+        _progress.value = PlaybackProgress()
         finishWaveTrack(false)
         authStore.clear()
         likedArtistIds.clear()
         _state.update {
             it.copy(
                 account = null,
+                linkLoading = false,
                 pendingWaveSettings = null,
                 searchResults = emptyList(), searchLocalMatches = emptyList(),
                 searchArtists = emptyList(),
@@ -660,7 +663,23 @@ class PlayerViewModel @JvmOverloads constructor(
                 waveError = null,
                 isLoadingLibrary = false,
                 isLoadingTrack = false,
-                currentTrack = it.currentTrack?.copy(isLiked = false),
+                isPlaying = false,
+                currentTrack = null,
+                currentQueue = emptyList(),
+                currentIndex = -1,
+                historyTracks = emptyList(),
+                isWaveQueue = false,
+                playbackSource = "Без купюр",
+                hasNextTrack = false,
+                hasPreviousTrack = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                lyricsTrackId = null,
+                lyricsText = null,
+                lyricsFormat = null,
+                lyricsLoading = false,
+                lyricsError = null,
+                lyricsUnavailable = null,
                 waveTracks = emptyList(),
                 likedTracks = emptyList(),
                 playlists = emptyList(),
@@ -746,9 +765,10 @@ class PlayerViewModel @JvmOverloads constructor(
                     catalog.get(item.mediaId)?.let { updated ->
                         // Updating metadata with the same URI preserves the loaded source and position.
                         val wave = item.mediaMetadata.extras?.getBoolean(WAVE_QUEUE) == true
+                        val source = item.mediaMetadata.extras?.getString(PLAYBACK_SOURCE)
                         ctrl.replaceMediaItem(ctrl.currentMediaItemIndex,
                             decorateTrack(item.toTrack().copy(title = updated.title, artists = updated.artists)
-                                .withReferencesFrom(updated)).toMediaItem(wave))
+                                .withReferencesFrom(updated)).toMediaItem(wave, source))
                     }
                 }
             }
@@ -847,7 +867,9 @@ class PlayerViewModel @JvmOverloads constructor(
                     check(incoming.isNotEmpty()) { "В волне пока нет новых треков. Попробуйте ещё раз" }
                     if (isWave && !start) {
                         // One timeline edit keeps the current media item, position and playback intent.
-                        ctrl!!.replaceMediaItems(prefix.size, ctrl.mediaItemCount, incoming.map { it.toMediaItem(true) })
+                        val currentSource = ctrl!!.currentMediaItem?.mediaMetadata?.extras?.getString(PLAYBACK_SOURCE)
+                            ?: "Моя волна"
+                        ctrl.replaceMediaItems(prefix.size, ctrl.mediaItemCount, incoming.map { it.toMediaItem(true, currentSource) })
                         syncControllerQueue(ctrl)
                         if (append && ctrl.playbackState == Player.STATE_ENDED && ctrl.hasNextMediaItem()) {
                             ctrl.seekToNextMediaItem()
@@ -858,7 +880,6 @@ class PlayerViewModel @JvmOverloads constructor(
                     _state.update { it.copy(waveStation = station.copy(batchId = batch.batchId,
                         settings = settings ?: it.waveStation.settings), waveTracks = merged) }
                     if (start) playQueue(_state.value.waveTracks, 0)
-                    else maybeAutoPlayBluetooth()
                 }.onFailure { error ->
                     currentCoroutineContext().ensureActive()
                     _state.update { it.copy(waveError = error.message ?: "Не удалось загрузить волну") }
@@ -885,7 +906,27 @@ class PlayerViewModel @JvmOverloads constructor(
             }
             likedArtistIds.clear()
             likedArtistIds.addAll(artistIds)
-            val liked = api.getTracksByIds(token, ids, likedIds).map { decorateTrack(it) }
+            val liked = ids.chunked(100).flatMap { batch ->
+                try {
+                    api.getTracksByIds(token, batch, likedIds)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: AuthenticationExpiredException) {
+                    throw e
+                } catch (_: Exception) {
+                    batch.chunked(25).flatMap { sub ->
+                        try {
+                            api.getTracksByIds(token, sub, likedIds)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: AuthenticationExpiredException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                }
+            }.map { decorateTrack(it) }
             syncCatalogMetadata(liked)
             val playlists = api.getPlaylists(token, uid)
             if (authStore.token != token || authStore.uid != uid) return@cancellableResult
@@ -1112,7 +1153,8 @@ class PlayerViewModel @JvmOverloads constructor(
         val state = _state.value
         val artist = state.selectedArtist ?: return
         val token = authStore.token ?: return
-        if (state.artistAlbumsLoading || state.settings.offlineMode) return
+        if (state.artistAlbumsLoading || (!state.artistAlbumsHasMore && state.artistAlbumsPage >= 0) ||
+            state.settings.offlineMode) return
         val page = state.artistAlbumsPage + 1
         _state.update { it.copy(artistAlbumsLoading = true, artistAlbumsError = null) }
         artistAlbumsJob = viewModelScope.launch {
@@ -1413,22 +1455,24 @@ class PlayerViewModel @JvmOverloads constructor(
         val continuingQueue = queue === _state.value.currentQueue
         val wave = queue === _state.value.waveTracks || (continuingQueue && _state.value.isWaveQueue)
         if (wave) feedback("radioStarted")
+        val resolvedSource = when {
+            source != null -> source
+            wave -> "Моя волна"
+            continuingQueue -> _state.value.playbackSource
+            queue === _state.value.albumTracks -> _state.value.selectedAlbum?.ref?.title ?: "Альбом"
+            queue === _state.value.artistTracks -> _state.value.selectedArtist?.ref?.name ?: "Артист"
+            queue === _state.value.playlistTracks -> _state.value.selectedPlaylist?.title ?: "Плейлист"
+            queue === _state.value.likedTracks -> "Мне нравится"
+            selected.isUncensored -> "Без купюр"
+            else -> "Медиатека"
+        }
         val startPosition = startPositionMs.coerceAtLeast(0L)
         _progress.value = PlaybackProgress(startPosition, selected.durationMs)
         _state.update { it.copy(currentQueue = playableQueue, currentIndex = playableIndex, currentTrack = selected,
             isWaveQueue = wave,
-            playbackSource = when {
-                source != null -> source
-                wave -> "Моя волна"
-                continuingQueue -> it.playbackSource
-                queue === it.albumTracks -> it.selectedAlbum?.ref?.title ?: "Альбом"
-                queue === it.artistTracks -> it.selectedArtist?.ref?.name ?: "Артист"
-                queue === it.playlistTracks -> it.selectedPlaylist?.title ?: "Плейлист"
-                queue === it.likedTracks -> "Мне нравится"
-                selected.isUncensored -> "Без купюр"
-                else -> "Медиатека"
-            },
+            playbackSource = resolvedSource,
             isLoadingTrack = true, positionMs = startPosition, durationMs = selected.durationMs) }
+        lastPlaybackStore.save(playableQueue, playableIndex, startPosition, resolvedSource, wave)
         playbackJob = viewModelScope.launch {
             cancellableResult {
                 check(selected.isDownloaded || (!offlineMode && (selected.uncensoredUrls.isNotEmpty() || authStore.token != null))) {
@@ -1437,7 +1481,7 @@ class PlayerViewModel @JvmOverloads constructor(
                 val ctrl = withTimeoutOrNull(10_000) { controllerReady.await() }
                     ?: error("Плеер не ответил. Попробуйте снова")
                 if (resetShuffle) ctrl.shuffleModeEnabled = false
-                ctrl.setMediaItems(playableQueue.map { it.toMediaItem(wave) }, playableIndex, startPosition)
+                ctrl.setMediaItems(playableQueue.map { it.toMediaItem(wave, resolvedSource) }, playableIndex, startPosition)
                 ctrl.prepare()
                 ctrl.play()
                 syncControllerQueue(ctrl)
@@ -1644,38 +1688,53 @@ class PlayerViewModel @JvmOverloads constructor(
         startDownload(track, automatic = false)
     }
 
-    private fun startDownload(track: Track, automatic: Boolean): Job? {
+    fun downloadTracks(tracks: List<Track>) {
+        if (_state.value.settings.offlineMode) return
+        val targets = tracks.filter { it.id !in downloadedIds && it.id !in _state.value.downloadingIds }
+            .distinctBy { it.id }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(statusMessage = "В очереди на загрузку: ${targets.size}") }
+            targets.forEach { track ->
+                launch { startDownload(track, automatic = false, showStartMessage = false)?.join() }
+            }
+        }
+    }
+
+    private fun startDownload(track: Track, automatic: Boolean, showStartMessage: Boolean = true): Job? {
         if (_state.value.settings.offlineMode) return null
         if (automatic && !canAutoDownload(track)) return null
         if (track.id in _state.value.downloadingIds || track.id in downloadedIds) return null
         _state.update { it.copy(downloadingIds = it.downloadingIds + track.id) }
         val job = viewModelScope.launch {
-            _state.update { it.copy(statusMessage = "Скачивание: ${track.title}...") }
+            if (showStartMessage) _state.update { it.copy(statusMessage = "Скачивание: ${track.title}...") }
             try {
-                cancellableResult {
-                    val url = if (offlineStore.isDownloaded(track.id)) null else resolvePlayableUrl(track)
-                        ?: throw IllegalStateException("Нет доступного источника аудио")
-                    if (automatic && !canAutoDownload(track)) return@cancellableResult
-                    offlineStore.downloadTrack(durations.enrich(track), url)
-                    val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks().map(durations::enrich) }
-                    val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
-                    downloadedIds = offline.map { it.id }.toSet()
-                    _state.update { state ->
-                        state.copy(
-                            offlineTracks = offline,
-                            offlineBytes = offlineBytes,
-                            catalogTracks = state.catalogTracks.map(::decorateTrack),
-                            uncensoredList = state.uncensoredList.map(::decorateTrack),
-                            waveTracks = state.waveTracks.map(::decorateTrack),
-                            likedTracks = state.likedTracks.map(::decorateTrack),
-                            playlistTracks = state.playlistTracks.map(::decorateTrack),
-                            searchResults = state.searchResults.map(::decorateTrack),
-                            currentTrack = state.currentTrack?.let(::decorateTrack),
-                            statusMessage = "Сохранено офлайн: ${track.title}"
-                        )
+                downloadSemaphore.withPermit {
+                    cancellableResult {
+                        val url = if (offlineStore.isDownloaded(track.id)) null else resolvePlayableUrl(track)
+                            ?: throw IllegalStateException("Нет доступного источника аудио")
+                        if (automatic && !canAutoDownload(track)) return@cancellableResult
+                        offlineStore.downloadTrack(durations.enrich(track), url)
+                        val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks().map(durations::enrich) }
+                        val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
+                        indexOfflineTracks(offline)
+                        _state.update { state ->
+                            state.copy(
+                                offlineTracks = offline,
+                                offlineBytes = offlineBytes,
+                                catalogTracks = state.catalogTracks.map(::decorateTrack),
+                                uncensoredList = state.uncensoredList.map(::decorateTrack),
+                                waveTracks = state.waveTracks.map(::decorateTrack),
+                                likedTracks = state.likedTracks.map(::decorateTrack),
+                                playlistTracks = state.playlistTracks.map(::decorateTrack),
+                                searchResults = state.searchResults.map(::decorateTrack),
+                                currentTrack = state.currentTrack?.let(::decorateTrack),
+                                statusMessage = if (showStartMessage) "Сохранено офлайн: ${track.title}" else state.statusMessage
+                            )
+                        }
+                    }.onFailure { _ ->
+                        _state.update { it.copy(statusMessage = "Не удалось сохранить трек. Проверьте сеть и свободное место") }
                     }
-                }.onFailure { e ->
-                    _state.update { it.copy(statusMessage = "Не удалось сохранить трек. Проверьте сеть и свободное место") }
                 }
             } finally {
                 _state.update { it.copy(downloadingIds = it.downloadingIds - track.id) }
@@ -1692,7 +1751,7 @@ class PlayerViewModel @JvmOverloads constructor(
             // A filesystem error can follow a successful deletion; always show the actual state.
             val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks().map(durations::enrich) }
             val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
-            downloadedIds = offline.map { it.id }.toSet()
+            indexOfflineTracks(offline)
             _state.update { state -> state.copy(
                 offlineTracks = offline,
                 offlineBytes = offlineBytes,
@@ -1743,13 +1802,13 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     private fun decorateTrack(track: Track): Track {
-        val known = recoveredReferences[canonicalTrackId(track)]
-            ?: _state.value.offlineTracks.firstOrNull { canonicalTrackId(it) == canonicalTrackId(track) }
+        val canonicalId = canonicalTrackId(track)
+        val known = recoveredReferences[canonicalId] ?: offlineByCanonicalId[canonicalId]
         val referenced = if (known != null) track.withReferencesFrom(known) else track
         val decorated = durations.enrich(catalog.enrich(referenced))
         val unc = if (track.originalYandexTrackId != null) WaveRotor.preserveOriginal(referenced, decorated) else decorated
         return unc.copy(
-            isLiked = canonicalTrackId(track) in likedIds || track.id in likedIds,
+            isLiked = canonicalId in likedIds || track.id in likedIds,
             isDownloaded = track.id in downloadedIds
         )
     }
@@ -1798,11 +1857,6 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
-        audioDeviceCallback?.let { cb ->
-            (getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
-                ?.unregisterAudioDeviceCallback(cb)
-        }
-        audioDeviceCallback = null
         lyricsJob?.cancel()
         playerListener?.let { mediaController?.removeListener(it) }
         controllerReady.cancel()
