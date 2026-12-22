@@ -234,6 +234,19 @@ internal fun InlineSyncedLyrics(
     if (fullscreen) {
         Box(modifier.fillMaxSize().testTag("fullscreen-lyrics")) {
             bodyContent()
+            // Dense soft scrim beneath the floating mini-player so scrolled lines never muddy text behind it.
+            Box(
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(116.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.45f to Color(0xFF0C0A0C).copy(alpha = 0.72f),
+                            1f to Color(0xFF0C0A0C).copy(alpha = 0.96f)
+                        )
+                    )
+            )
         }
     } else {
         val cardShape = RoundedCornerShape(26.dp)
@@ -311,12 +324,12 @@ private fun LyricsBody(
     val activeLineHeight: TextUnit = if (fullscreen) 33.sp else 27.sp
     val lineSpacing = if (fullscreen) 20.dp else 14.dp
     val contentPad = if (fullscreen) {
-        PaddingValues(start = 24.dp, end = 24.dp, top = 64.dp, bottom = 152.dp)
+        PaddingValues(start = 24.dp, end = 24.dp, top = 64.dp, bottom = 168.dp)
     } else {
         PaddingValues(start = 20.dp, end = 46.dp, top = 44.dp, bottom = 44.dp)
     }
-    val fadeTop = if (fullscreen) 0.11f else 0.16f
-    val fadeBottom = if (fullscreen) 0.78f else 0.82f
+    val fadeTop = if (fullscreen) 0.12f else 0.16f
+    val fadeBottom = if (fullscreen) 0.68f else 0.82f
 
     Box(modifier) {
         when {
@@ -492,7 +505,7 @@ private fun LyricsBody(
                     exit = fadeOut(tween(150)),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = if (fullscreen) 112.dp else 12.dp)
+                        .padding(bottom = if (fullscreen) 118.dp else 12.dp)
                 ) {
                     Surface(
                         onClick = onReturnToActive,

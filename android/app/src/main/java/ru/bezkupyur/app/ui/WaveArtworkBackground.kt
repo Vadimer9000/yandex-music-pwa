@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -87,27 +86,45 @@ internal fun WaveArtworkCard(
     isPlaying: Boolean,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(if (expanded) 28.dp else 20.dp)
-    val surface = CardDark
+    val shape = RoundedCornerShape(28.dp)
+    val palette = LocalMusicPalette.current
+    val surface = palette.surface
+    val glass = palette.glass
+    val glassBorder = palette.glassBorder
     val safeArtworkTint = artworkTintForSurface(artworkColor.value, surface)
-    val borderTint = Ink
-    Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         if (expanded) WaveArtworkBackground(artworkColor, isPlaying, Modifier.matchParentSize())
-        Surface(shape = shape, color = Color.Transparent, contentColor = Ink,
-            border = if (expanded) null else BorderStroke(1.dp, Hairline),
-            modifier = Modifier.fillMaxWidth().testTag("wave-card")) {
+        Surface(
+            shape = shape,
+            color = Color.Transparent,
+            contentColor = Ink,
+            border = null,
+            modifier = Modifier.fillMaxWidth().testTag("wave-card")
+        ) {
             Box(Modifier.drawWithCache {
                 val tint = safeArtworkTint
-                val fill = Brush.verticalGradient(listOf(
-                    lerp(surface, tint, 0.38f), lerp(surface, tint, 0.16f), surface))
-                val border = Brush.linearGradient(listOf(borderTint.copy(alpha = 0.48f),
-                    tint.copy(alpha = 0.18f), borderTint.copy(alpha = 0.24f)))
+                val fill = Brush.verticalGradient(
+                    listOf(
+                        lerp(surface.copy(alpha = 0.62f), tint, 0.20f),
+                        lerp(surface.copy(alpha = 0.46f), tint, 0.10f),
+                        glass
+                    )
+                )
+                val rightGlow = Brush.radialGradient(
+                    colors = listOf(tint.copy(alpha = 0.26f), Color.Transparent),
+                    center = Offset(size.width * 0.88f, size.height * 0.22f),
+                    radius = size.maxDimension * 0.65f
+                )
+                val border = Brush.verticalGradient(
+                    listOf(glassBorder.copy(alpha = glassBorder.alpha * 1.3f), glassBorder.copy(alpha = glassBorder.alpha * 0.45f))
+                )
                 val outline = shape.createOutline(size, layoutDirection, this)
                 val stroke = Stroke(1.dp.toPx())
                 onDrawWithContent {
                     drawRect(fill)
+                    drawCircle(rightGlow, radius = size.maxDimension * 0.65f, center = Offset(size.width * 0.88f, size.height * 0.22f))
                     drawContent()
-                    if (expanded) drawOutline(outline, border, style = stroke)
+                    drawOutline(outline, border, style = stroke)
                 }
             }, content = content)
         }

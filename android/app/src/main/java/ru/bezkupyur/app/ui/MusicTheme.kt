@@ -37,35 +37,57 @@ internal data class MusicPalette(
     val successContainer: Color,
     val onSuccessContainer: Color,
     val error: Color,
-    val onError: Color
+    val onError: Color,
+    val glass: Color,
+    val glassStrong: Color,
+    val glassBorder: Color,
+    val floatingBar: Color,
+    val bgTop: Color,
+    val bgBottom: Color
 )
 
 private val DarkPalette = MusicPalette(
-    background = Color(0xFF0B0B0E), surface = Color(0xFF141418), raised = Color(0xFF1C1C22),
-    surfaceContainerLowest = Color(0xFF09090B), surfaceContainerLow = Color(0xFF101014),
-    surfaceContainer = Color(0xFF141418), surfaceContainerHigh = Color(0xFF1C1C22),
-    surfaceContainerHighest = Color(0xFF24242B), divider = Color.White.copy(alpha = 0.06f),
-    surfaceBright = Color(0xFF24242B), surfaceDim = Color(0xFF0B0B0E),
-    outline = Color(0xFF777784), muted = Color(0xFFA5A5B2), text = Color(0xFFF4F4F7),
-    accent = Color(0xFFE26D44), onAccent = Color(0xFF121213),
-    success = Color(0xFF42B883), onSuccess = Color(0xFF062116),
+    background = Color(0xFF0E0C0D), surface = Color(0xFF171314), raised = Color(0xFF211C1E),
+    surfaceContainerLowest = Color(0xFF0B090A), surfaceContainerLow = Color(0xFF131011),
+    surfaceContainer = Color(0xFF171314), surfaceContainerHigh = Color(0xFF211C1E),
+    surfaceContainerHighest = Color(0xFF2B2527), divider = Color.White.copy(alpha = 0.06f),
+    surfaceBright = Color(0xFF2B2527), surfaceDim = Color(0xFF0E0C0D),
+    outline = Color(0xFF7D7674), muted = Color(0xFFADA6A3), text = Color(0xFFF6F2EF),
+    accent = Color(0xFFE26D44), onAccent = Color(0xFF141110),
+    success = Color(0xFF47BE88), onSuccess = Color(0xFF062116),
     successContainer = Color(0xFF143D2B), onSuccessContainer = Color(0xFFA6F2C6),
-    error = Color(0xFFFFB4AB), onError = Color(0xFF690005)
+    error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
+    glass = Color.White.copy(alpha = 0.055f),
+    glassStrong = Color.White.copy(alpha = 0.088f),
+    glassBorder = Color.White.copy(alpha = 0.08f),
+    floatingBar = Color(0xFF151213).copy(alpha = 0.88f),
+    bgTop = Color(0xFF151112),
+    bgBottom = Color(0xFF0C0A0B)
 )
 private val LightPalette = MusicPalette(
-    background = Color(0xFFF5F5F7), surface = Color(0xFFFFFFFF), raised = Color(0xFFE9E9ED),
-    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFAFAFC),
-    surfaceContainer = Color(0xFFF5F5F7), surfaceContainerHigh = Color(0xFFEEEEF1),
-    surfaceContainerHighest = Color(0xFFE9E9ED), divider = Color.Black.copy(alpha = 0.08f),
-    surfaceBright = Color(0xFFFFFFFF), surfaceDim = Color(0xFFE9E9ED),
-    outline = Color(0xFF5F606A), muted = Color(0xFF686872), text = Color(0xFF17171B),
-    accent = Color(0xFFC24B27), onAccent = Color(0xFFFFFFFF),
+    background = Color(0xFFF6F2EE), surface = Color(0xFFFFFFFF), raised = Color(0xFFECE6E0),
+    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFAF7F4),
+    surfaceContainer = Color(0xFFF6F2EE), surfaceContainerHigh = Color(0xFFF0EBE5),
+    surfaceContainerHighest = Color(0xFFE8E1DA), divider = Color.Black.copy(alpha = 0.06f),
+    surfaceBright = Color(0xFFFFFFFF), surfaceDim = Color(0xFFE8E1DA),
+    outline = Color(0xFF675F5C), muted = Color(0xFF6F6561), text = Color(0xFF1B1615),
+    accent = Color(0xFFC8512B), onAccent = Color(0xFFFFFFFF),
     success = Color(0xFF18794E), onSuccess = Color(0xFFFFFFFF),
     successContainer = Color(0xFFC7F3D8), onSuccessContainer = Color(0xFF06492D),
-    error = Color(0xFFBA1A1A), onError = Color(0xFFFFFFFF)
+    error = Color(0xFFBA1A1A), onError = Color(0xFFFFFFFF),
+    glass = Color.Black.copy(alpha = 0.04f),
+    glassStrong = Color.Black.copy(alpha = 0.068f),
+    glassBorder = Color.Black.copy(alpha = 0.07f),
+    floatingBar = Color(0xFFFAF7F4).copy(alpha = 0.92f),
+    bgTop = Color(0xFFFAF6F2),
+    bgBottom = Color(0xFFF1ECE7)
 )
 internal val LocalMusicPalette = staticCompositionLocalOf { DarkPalette }
 internal val OfflineGreen: Color @Composable get() = LocalMusicPalette.current.success
+internal val GlassSurface: Color @Composable get() = LocalMusicPalette.current.glass
+internal val GlassStrong: Color @Composable get() = LocalMusicPalette.current.glassStrong
+internal val GlassBorder: Color @Composable get() = LocalMusicPalette.current.glassBorder
+internal val FloatingBarColor: Color @Composable get() = LocalMusicPalette.current.floatingBar
 /** Warm terracotta-coral accent used across the always-dark immersive player states. */
 internal val PlayerAccent: Color = Color(0xFFE26D44)
 
