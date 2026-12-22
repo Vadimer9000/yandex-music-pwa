@@ -1,7 +1,6 @@
 package ru.bezkupyur.app.ui
 
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -286,7 +285,7 @@ internal fun InlineSyncedLyrics(
                             }
                         }
 
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = !followPlayback && parsed.isSynced && activeIndex >= 0,
                             enter = fadeIn(tween(180)),
                             exit = fadeOut(tween(150)),
