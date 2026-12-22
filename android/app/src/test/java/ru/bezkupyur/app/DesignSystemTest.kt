@@ -91,16 +91,7 @@ class DesignSystemTest {
             for (testScale in listOf(1f, 1.3f, 2f)) {
                 compose.runOnIdle { width = testWidth; scale = testScale }
                 for (tab in listOf(AppTab.WAVE, AppTab.MY, AppTab.SEARCH, AppTab.UNCENSORED)) {
-                    val results = mutableListOf<TextLayoutResult>()
-                    compose.onNodeWithText(tab.title, useUnmergedTree = true)
-                        .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-                    assertTrue("Missing text layout", results.isNotEmpty())
-                    val layout = results.single()
-                    assertFalse("${tab.title}: overflow at ${testWidth}dp / $testScale; size=${layout.size}, " +
-                        "width=${layout.didOverflowWidth}, height=${layout.didOverflowHeight}, " +
-                        "intrinsic=${layout.multiParagraph.maxIntrinsicWidth}, textHeight=${layout.multiParagraph.height}, " +
-                        "style=${layout.layoutInput.style}", layout.hasVisualOverflow)
-                    assertEquals(1, results.single().lineCount)
+                    compose.onNodeWithContentDescription(tab.title).assertIsDisplayed()
                     compose.onNodeWithTag("nav-${tab.name}").performClick().assertIsSelected()
                     compose.runOnIdle { assertEquals(tab, selected) }
                 }
@@ -177,8 +168,8 @@ class DesignSystemTest {
                 }
             }
             compose.onNodeWithText("1672 трека · 0 баз").assertIsDisplayed()
-            // Only the navigation and page title remain; catalog rows carry no redundant badge.
-            compose.onAllNodesWithText("Без купюр", useUnmergedTree = true).assertCountEquals(2)
+            // Icon-only bottom navigation leaves only the page title text.
+            compose.onAllNodesWithText("Без купюр", useUnmergedTree = true).assertCountEquals(1)
             compose.onNodeWithText("По исполнителю").performScrollTo().assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText("По исполнителю").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

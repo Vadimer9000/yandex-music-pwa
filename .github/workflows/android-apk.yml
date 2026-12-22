@@ -75,7 +75,7 @@ jobs:
             APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
             TARGET_APK="BezKupyur-v2.2.2_${BUILD_DATE}_${SHORT_SHA}.apk"
             cp "$APK_PATH" "$TARGET_APK"
-            CAPTION=$(printf "🎵 *Без купюр v2.2.2 (release)*\n\n📱 Что нового:\n• Единый дизайн всех экранов в стиле нового плеера\n• Убрана кнопка звука из шапки плеера, плотнее scrim под текстом\n• Плавающий матовый мини-плеер и обновлённая навигация\n• Единые иконки 24×24, капсульные чипы и новые настройки\n\n💬 _%s_\n⏰ %s\n\n#yandexmusic #bezkupyur #v2" "$COMMIT_MSG" "$(date +'%d.%m.%Y %H:%M:%S UTC')")
+            CAPTION=$(printf "🎵 *Без купюр v2.2.2 (release)*\n\n📱 Что нового:\n• Карусель треков в мини-плеере с упругим свайпом\n• Компактная навигация без подписей с крупными иконками\n• Открытый экран «Волна» с широкой волной без рамок\n• Поиск в «Мне нравится» и сворачиваемая шапка Медиатеки\n\n💬 _%s_\n⏰ %s\n\n#yandexmusic #bezkupyur #v2" "$COMMIT_MSG" "$(date +'%d.%m.%Y %H:%M:%S UTC')")
             RESP=$(curl -s -F chat_id="${TELEGRAM_CHAT_ID}" \
                  -F "document=@${TARGET_APK};type=application/vnd.android.package-archive" \
                  -F caption="${CAPTION}" \
