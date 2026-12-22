@@ -55,20 +55,20 @@ class PlaybackProgressTest {
             compose.runOnIdle { playback = PlaybackState.Playing }
             compose.mainClock.advanceTimeBy(500)
             val first = pixels()
-            assertFalse("Playing must raise the waves above the flat track", flat.contentEquals(first))
+            assertFalse("Playing must raise the micro-wave from the flat track", flat.contentEquals(first))
             compose.mainClock.advanceTimeBy(600)
-            assertFalse("Playing waves must move", first.contentEquals(pixels()))
+            assertFalse("Playing micro-wave must move", first.contentEquals(pixels()))
             compose.runOnIdle { playback = restingState }
             compose.mainClock.advanceTimeBy(64)
-            assertFalse("Waves must settle gradually", flat.contentEquals(pixels()))
+            assertFalse("Micro-wave must settle gradually", flat.contentEquals(pixels()))
             compose.mainClock.advanceTimeBy(500)
-            assertArrayEquals("Pause and buffering must flatten the waves", flat, pixels())
+            assertArrayEquals("Pause and buffering must flatten the micro-wave", flat, pixels())
             compose.mainClock.advanceTimeBy(600)
             assertArrayEquals("Resting timeline must stay still", flat, pixels())
         }
     }
 
-    @Test fun trackHasGapsAndHollowThumbAtNarrowWidthInBothDirections() {
+    @Test fun trackHasSolidDotThumbAndPlayedContrastInBothDirections() {
         var progress by mutableFloatStateOf(0.25f)
         var direction by mutableStateOf(LayoutDirection.Ltr)
         compose.setContent {
@@ -85,13 +85,10 @@ class PlaybackProgressTest {
                 compose.runOnIdle { direction = layout; progress = fraction }
                 val thumb = compose.onNodeWithTag("playback-progress-thumb", useUnmergedTree = true)
                     .captureToImage().toPixelMap()
-                assertEquals("Ring centre must show the background", Color.Black,
-                    thumb[thumb.width / 2, thumb.height / 2])
+                assertTrue("Solid dot thumb centre must be filled",
+                    thumb[thumb.width / 2, thumb.height / 2].red > 0.9f)
                 val track = compose.onNodeWithTag("playback-progress-track", useUnmergedTree = true)
                     .captureToImage().toPixelMap()
-                val visualFraction = if (layout == LayoutDirection.Ltr) fraction else 1f - fraction
-                val x = (track.width * visualFraction).toInt().coerceIn(0, track.width - 1)
-                assertEquals("Track must leave a gap at the thumb", Color.Black, track[x, track.height / 2])
                 if (fraction > 0f && fraction < 1f) {
                     val left = track[track.width / 8, track.height / 2].red
                     val right = track[track.width * 7 / 8, track.height / 2].red
@@ -102,8 +99,9 @@ class PlaybackProgressTest {
         }
     }
 
-    @Test fun pressExpandsRingAndReleaseRestoresItWithoutResizingThumb() {
+    @Test fun pressExpandsDotAndReleaseRestoresItWithoutResizingThumb() {
         var enabled by mutableStateOf(true)
+        compose.mainClock.autoAdvance = false
         compose.setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color.White)) {
                 Box(Modifier.width(320.dp).background(Color.Black)) {
@@ -113,24 +111,28 @@ class PlaybackProgressTest {
         }
         val slider = compose.onNodeWithContentDescription("Позиция воспроизведения")
         val thumb = compose.onNodeWithTag("playback-progress-thumb", useUnmergedTree = true)
-        fun ringTop(): Int {
+        fun dotTop(): Int {
             val pixels = thumb.captureToImage().toPixelMap()
             return (0 until pixels.height).first { y ->
                 pixels[pixels.width / 2, y].red > 0.1f
             }
         }
         val bounds = thumb.fetchSemanticsNode().boundsInRoot
-        val restingTop = ringTop()
+        val restingTop = dotTop()
         slider.performTouchInput { down(center) }
-        assertTrue("Pressed ring must grow", ringTop() < restingTop)
+        compose.mainClock.advanceTimeBy(300)
+        assertTrue("Pressed solid dot must grow", dotTop() < restingTop)
         assertEquals(bounds, thumb.fetchSemanticsNode().boundsInRoot)
         slider.performTouchInput { up() }
-        assertEquals(restingTop, ringTop())
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(restingTop, dotTop())
         compose.runOnIdle { enabled = false }
+        compose.mainClock.advanceTimeBy(100)
         slider.assertIsNotEnabled()
-        val disabledTop = ringTop()
+        val disabledTop = dotTop()
         slider.performTouchInput { down(center) }
-        assertEquals("Disabled ring must stay at rest", disabledTop, ringTop())
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals("Disabled dot must stay at rest", disabledTop, dotTop())
         slider.performTouchInput { up() }
     }
 }

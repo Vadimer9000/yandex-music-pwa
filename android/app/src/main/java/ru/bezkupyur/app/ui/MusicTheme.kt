@@ -66,6 +66,8 @@ private val LightPalette = MusicPalette(
 )
 internal val LocalMusicPalette = staticCompositionLocalOf { DarkPalette }
 internal val OfflineGreen: Color @Composable get() = LocalMusicPalette.current.success
+/** Warm terracotta-coral accent used across the always-dark immersive player states. */
+internal val PlayerAccent: Color = Color(0xFFE26D44)
 
 internal val Accent: Color @Composable get() = MaterialTheme.colorScheme.primary
 internal val BgDark: Color @Composable get() = MaterialTheme.colorScheme.background
