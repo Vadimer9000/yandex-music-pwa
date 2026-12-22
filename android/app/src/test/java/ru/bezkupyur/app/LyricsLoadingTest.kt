@@ -136,4 +136,26 @@ class LyricsLoadingTest {
         assertFalse(vm.state.value.lyricsLoading)
         assertEquals(0, server.requestCount)
     }
+
+    @Test fun cachedLyricsWorkOfflineAndWithoutAccount() {
+        server.enqueue(MockResponse().setBody("""{"result":{"format":"LRC","text":"[00:01.00]Строка из кэша"}}"""))
+        vm.loadLyrics(track)
+        awaitLyrics()
+        assertEquals("[00:01.00]Строка из кэша", vm.state.value.lyricsText)
+        assertEquals("LRC", vm.state.value.lyricsFormat)
+        assertEquals(1, server.requestCount)
+
+        // Fresh ViewModel instance with offline mode and no account must read from disk cache.
+        val app: Application = RuntimeEnvironment.getApplication()
+        SettingsStore(app).settings = AppSettings(offlineMode = true)
+        auth.clear()
+        val offlineVm = PlayerViewModel(app, YandexMusicApi(OkHttpClient(), server.url("/").toString().trimEnd('/')), false)
+        models.put("offline-lyrics", offlineVm)
+        offlineVm.loadLyrics(track)
+        assertEquals("[00:01.00]Строка из кэша", offlineVm.state.value.lyricsText)
+        assertEquals("LRC", offlineVm.state.value.lyricsFormat)
+        assertFalse(offlineVm.state.value.lyricsLoading)
+        assertNull(offlineVm.state.value.lyricsUnavailable)
+        assertEquals(1, server.requestCount)
+    }
 }

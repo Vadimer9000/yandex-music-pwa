@@ -72,6 +72,7 @@ import ru.bezkupyur.app.player.withPlayNextRequest
 import ru.bezkupyur.app.player.PLAYBACK_SOURCE
 import ru.bezkupyur.app.player.WAVE_QUEUE
 import ru.bezkupyur.app.data.DurationCache
+import ru.bezkupyur.app.data.LyricsCache
 import ru.bezkupyur.app.data.AuthenticationExpiredException
 import ru.bezkupyur.app.data.AppSettings
 import ru.bezkupyur.app.data.SettingsStore
@@ -191,6 +192,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val lastPlaybackStore = LastPlaybackStore(application)
     private val catalog = UncensoredCatalog(application, api.client)
     private val offlineStore = OfflineStore(application, api.client)
+    private val lyricsCache = LyricsCache(application)
 
     private val _state = MutableStateFlow(MainUiState(settings = settingsStore.settings))
     val state: StateFlow<MainUiState> = _state.asStateFlow()
@@ -561,7 +563,12 @@ class PlayerViewModel @JvmOverloads constructor(
             activeDownloads.forEach { it.cancel() }
             activeDownloads.joinAll()
             mediaController?.pause()
-            val result = cancellableResult { withContext(Dispatchers.IO) { offlineStore.clearOfflineCache() } }
+            val result = cancellableResult {
+                withContext(Dispatchers.IO) {
+                    offlineStore.clearOfflineCache()
+                    lyricsCache.clear()
+                }
+            }
             val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks() }
             val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
             indexOfflineTracks(offline)
@@ -1532,7 +1539,7 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
-    /** Loads lyrics for the selected track without making the player wait for the request. */
+    /** Loads lyrics for the selected track, reusing the local cache when available. */
     fun loadLyrics(track: Track) {
         val trackId = (track.originalYandexTrackId ?: track.id).takeIf { it.isNotBlank() && it.all(Char::isDigit) }
         val token = authStore.token?.takeUnless { _state.value.settings.offlineMode }
@@ -1542,6 +1549,15 @@ class PlayerViewModel @JvmOverloads constructor(
                 lyricsLoading = false, lyricsError = null, lyricsUnavailable = "Для этой записи текст недоступен") }
             return
         }
+        val current = _state.value
+        if (current.lyricsTrackId == trackId && (current.lyricsLoading || current.lyricsText != null)) return
+        val cached = lyricsCache.get(trackId)
+        if (cached != null) {
+            lyricsJob?.cancel()
+            _state.update { it.copy(lyricsTrackId = trackId, lyricsText = cached.text, lyricsFormat = cached.format,
+                lyricsLoading = false, lyricsError = null, lyricsUnavailable = null) }
+            return
+        }
         if (token == null) {
             lyricsJob?.cancel()
             _state.update { it.copy(lyricsTrackId = trackId, lyricsText = null, lyricsFormat = null,
@@ -1549,14 +1565,15 @@ class PlayerViewModel @JvmOverloads constructor(
                     "Текст недоступен в офлайн-режиме" else "Войдите в аккаунт, чтобы открыть текст") }
             return
         }
-        val current = _state.value
-        if (current.lyricsTrackId == trackId && (current.lyricsLoading || current.lyricsText != null)) return
         lyricsJob?.cancel()
         _state.update { it.copy(lyricsTrackId = trackId, lyricsText = null, lyricsFormat = null,
             lyricsLoading = true, lyricsError = null, lyricsUnavailable = null) }
         lyricsJob = viewModelScope.launch {
             cancellableResult { api.getTrackLyrics(token, trackId, format = "LRC") }
                 .onSuccess { lyrics ->
+                    if (lyrics != null && lyrics.text.isNotBlank()) {
+                        runCatching { withContext(Dispatchers.IO) { lyricsCache.put(lyrics) } }
+                    }
                     _state.update { state ->
                         if (state.lyricsTrackId != trackId) state
                         else if (lyrics == null || lyrics.text.isBlank()) state.copy(
@@ -1575,6 +1592,20 @@ class PlayerViewModel @JvmOverloads constructor(
                     }
                 }
         }
+    }
+
+    private suspend fun cacheLyricsForOffline(track: Track) {
+        val trackId = (track.originalYandexTrackId ?: track.id).takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+            ?: return
+        val token = authStore.token?.takeUnless { _state.value.settings.offlineMode } ?: return
+        val alreadyCached = withContext(Dispatchers.IO) { lyricsCache.get(trackId) != null }
+        if (alreadyCached) return
+        cancellableResult { api.getTrackLyrics(token, trackId, format = "LRC") }
+            .onSuccess { lyrics ->
+                if (lyrics != null && lyrics.text.isNotBlank()) {
+                    runCatching { withContext(Dispatchers.IO) { lyricsCache.put(lyrics) } }
+                }
+            }
     }
 
     fun enqueue(track: Track, playNext: Boolean = false) {
@@ -1715,6 +1746,7 @@ class PlayerViewModel @JvmOverloads constructor(
                             ?: throw IllegalStateException("Нет доступного источника аудио")
                         if (automatic && !canAutoDownload(track)) return@cancellableResult
                         offlineStore.downloadTrack(durations.enrich(track), url)
+                        cacheLyricsForOffline(track)
                         val offline = withContext(Dispatchers.IO) { offlineStore.getDownloadedTracks().map(durations::enrich) }
                         val offlineBytes = withContext(Dispatchers.IO) { offlineStore.totalBytes() }
                         indexOfflineTracks(offline)

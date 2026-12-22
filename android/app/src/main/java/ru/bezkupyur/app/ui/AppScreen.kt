@@ -1904,8 +1904,7 @@ private fun FullPlayer(
     val swipePrevious: (() -> Unit)? = if (state.hasPreviousTrack) vm::swipePreviousTrack else null
     val darkSurface = BgDark.luminance() < 0.5f
     val backgroundColor = BgDark
-    if (showLyrics) LyricsDialog(state, track, onRetry = { vm.loadLyrics(track) },
-        onDismiss = { showLyrics = false })
+    val artworkTint = contrastSafeArtworkColor(artworkColor.value, darkSurface)
     if (showArtistPicker) AlertDialog(onDismissRequest = { showArtistPicker = false },
         title = { Text("Выберите исполнителя") },
         text = {
@@ -1955,9 +1954,8 @@ private fun FullPlayer(
         }
     }
     Box(Modifier.fillMaxSize().testTag("full-player").nestedScroll(dismissNestedScroll).drawBehind {
-        val tint = contrastSafeArtworkColor(artworkColor.value, darkSurface)
         drawRect(Brush.verticalGradient(listOf(
-            lerp(backgroundColor, tint, 0.62f), lerp(backgroundColor, tint, 0.28f), backgroundColor)))
+            lerp(backgroundColor, artworkTint, 0.62f), lerp(backgroundColor, artworkTint, 0.28f), backgroundColor)))
     }) {
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             val coverSize = (maxHeight * 0.36f).coerceIn(144.dp, 300.dp)
@@ -1980,18 +1978,46 @@ private fun FullPlayer(
                     IconButton(onClick = { showQueue = !showQueue }) { Icon(Icons.Default.QueueMusic, "Очередь воспроизведения", tint = if (showQueue) Ink else Muted) }
                 }
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.widthIn(max = coverSize).fillMaxWidth().aspectRatio(1f)
-                    .playerSwipes(track.id, swipeNext, swipePrevious, hapticFeedback = false)
-                    .graphicsLayer { scaleX = coverScale.value; scaleY = coverScale.value }
-                    .shadow(24.dp, RoundedCornerShape(20.dp))) {
-                    AnimatedContent(targetState = track.coverUrl, transitionSpec = {
-                        (fadeIn(tween(280)) + scaleIn(tween(280), initialScale = 0.97f)) togetherWith
-                            fadeOut(tween(180))
-                    }, label = "player-cover") { url ->
-                        if (url.isNullOrBlank()) {
-                            FullPlayerVinylDisc(isPlaying = state.isPlaying, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxWidth().height(coverSize), contentAlignment = Alignment.Center) {
+                    AnimatedContent(
+                        targetState = showLyrics,
+                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+                        label = "player-cover-or-lyrics"
+                    ) { lyricsVisible ->
+                        if (lyricsVisible) {
+                            InlineSyncedLyrics(
+                                state = state,
+                                track = track,
+                                positionMs = progress.positionMs,
+                                isPlaying = state.isPlaying,
+                                isBuffering = state.isLoadingTrack,
+                                tintColor = artworkTint,
+                                onLoad = { vm.loadLyrics(track) },
+                                onSeek = vm::seekTo,
+                                onClose = { showLyrics = false },
+                                modifier = Modifier.fillMaxSize()
+                            )
                         } else {
-                            CoverArt(url, Modifier.fillMaxSize(), radius = 20, title = track.title, artists = track.artists, id = track.id)
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Box(Modifier.sizeIn(maxWidth = coverSize, maxHeight = coverSize)
+                                    .aspectRatio(1f)
+                                    .playerSwipes(track.id, swipeNext, swipePrevious, hapticFeedback = false)
+                                    .graphicsLayer { scaleX = coverScale.value; scaleY = coverScale.value }
+                                    .shadow(24.dp, RoundedCornerShape(20.dp))
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable { showLyrics = true }) {
+                                    AnimatedContent(targetState = track.coverUrl, transitionSpec = {
+                                        (fadeIn(tween(280)) + scaleIn(tween(280), initialScale = 0.97f)) togetherWith
+                                            fadeOut(tween(180))
+                                    }, label = "player-cover") { url ->
+                                        if (url.isNullOrBlank()) {
+                                            FullPlayerVinylDisc(isPlaying = state.isPlaying, modifier = Modifier.fillMaxSize())
+                                        } else {
+                                            CoverArt(url, Modifier.fillMaxSize(), radius = 20, title = track.title, artists = track.artists, id = track.id)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2116,8 +2142,15 @@ private fun FullPlayer(
                                 if (state.shuffleEnabled) Accent else Color.Transparent, CircleShape))
                         }
                     }
-                    IconButton(onClick = { showLyrics = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = Muted)
+                    IconButton(onClick = { showLyrics = !showLyrics }, modifier = Modifier.size(48.dp).semantics {
+                        selected = showLyrics
+                        stateDescription = if (showLyrics) "Текст песни показан" else "Текст песни скрыт"
+                    }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.Description, contentDescription = "Текст песни", tint = if (showLyrics) Accent else Muted)
+                            Box(Modifier.padding(top = 3.dp).size(4.dp).background(
+                                if (showLyrics) Accent else Color.Transparent, CircleShape))
+                        }
                     }
                     IconButton(onClick = { if (downloaded) vm.deleteOffline(track.id) else vm.downloadTrack(track) },
                         enabled = !downloading, modifier = Modifier.size(48.dp).semantics {
@@ -2213,11 +2246,7 @@ private fun LyricsContent(state: MainUiState, pending: Boolean, onRetry: () -> U
     }
 }
 
-private fun plainLyrics(value: String): String = value
-    .lineSequence()
-    .map { line -> line.replace(Regex("\\[(?:\\d{2}:)?\\d{2}:\\d{2}(?:[.:]\\d{1,3})?]"), "").trim() }
-    .filter(String::isNotBlank)
-    .joinToString("\n")
+private fun plainLyrics(value: String): String = formatPlainLyrics(value)
 
 @Composable
 private fun PlayerPlayPauseIcon(isPlaying: Boolean, description: String, modifier: Modifier = Modifier) {
