@@ -36,8 +36,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -89,18 +89,14 @@ internal fun InlineSyncedLyrics(
     }
 
     // Smooth local clock between ViewModel's 500ms progress polls while the lyrics view is open.
-    val livePositionMs by produceState(
-        initialValue = positionMs,
-        key1 = positionMs,
-        key2 = isPlaying,
-        key3 = isBuffering
-    ) {
-        value = positionMs
+    var livePositionMs by remember(positionMs) { mutableLongStateOf(positionMs) }
+    LaunchedEffect(positionMs, isPlaying, isBuffering) {
+        livePositionMs = positionMs
         if (isPlaying && !isBuffering) {
             val baseClock = SystemClock.elapsedRealtime()
             while (true) {
                 delay(90L)
-                value = positionMs + (SystemClock.elapsedRealtime() - baseClock)
+                livePositionMs = positionMs + (SystemClock.elapsedRealtime() - baseClock)
             }
         }
     }
